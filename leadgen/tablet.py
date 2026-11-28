@@ -729,6 +729,60 @@ def run_checks(python: str, log, runner=None) -> tuple[bool, set[str]]:
     return True, failures
 
 
+def _node_id(name: str) -> str:
+    """junit "tests.test_x::test_y" -> pytest "tests/test_x.py::test_y"."""
+    mod, _, test = name.partition("::")
+    return mod.replace(".", "/") + ".py::" + test
+
+
+def run_tests(python: str, names: set[str], cwd: Path, details: dict | None = None) -> set[str]:
+    """Run only these tests in `cwd`; returns those that fail (all of them if pytest could not run)."""
+    if not names:
+        return set()
+    env = {**os.environ, "PYTHONUTF8": "1"}
+    with tempfile.TemporaryDirectory() as td:
+        xml = Path(td) / "junit.xml"
+        subprocess.run([python, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={xml}",
+                        *sorted(_node_id(n) for n in names)], cwd=str(cwd), capture_output=True, text=True,
+                       timeout=1800, env=env)
+        if not xml.exists():
+            return set(names)
+        text = xml.read_text(encoding="utf-8", errors="replace")
+    failing = junit_failures(text) & set(names)
+    if details is not None:
+        details.update(junit_failure_details(text))
+    return failing
+
+
+def tests_on_version(python: str, commit: str, names: set[str]) -> set[str]:
+    """Which of these tests fail on another version (a temporary copy of it, the installed code untouched)."""
+    with tempfile.TemporaryDirectory() as td:
+        wt = Path(td) / "old"
+        try:
+            subprocess.run(["git", "-C", str(REPO), "worktree", "add", "--detach", "--force", str(wt), commit],
+                           capture_output=True, text=True, check=True, timeout=300)
+        except (subprocess.SubprocessError, OSError):
+            return set()
+        try:
+            return run_tests(python, names, wt)
+        finally:
+            subprocess.run(["git", "-C", str(REPO), "worktree", "remove", "--force", str(wt)], capture_output=True, timeout=120)
+            subprocess.run(["git", "-C", str(REPO), "worktree", "prune"], capture_output=True, timeout=120)
+
+
+def junit_failure_details(xml_text: str) -> dict[str, str]:
+    """Test name -> the end of its failure message (what went wrong), for the log and the owner's alert."""
+    import xml.etree.ElementTree as ET
+
+    out = {}
+    for tc in ET.fromstring(xml_text).iter("testcase"):
+        bad = tc.find("failure") if tc.find("failure") is not None else tc.find("error")
+        if bad is not None:
+            text = (bad.get("message") or "") + "\n" + (bad.text or "")
+            out[f"{tc.get('classname', '')}::{tc.get('name', '')}"] = text.strip()[-1200:]
+    return out
+
+
 def junit_failures(xml_text: str) -> set[str]:
     import xml.etree.ElementTree as ET
 
@@ -820,6 +874,23 @@ def update(p: dict[str, Path], *, python: str | None = None, log=print, discard_
         raise
     baseline = set(rec.get("baseline_failures") or [])
     new_fail = failures - baseline
+    details: dict[str, str] = {}
+    if ok and new_fail:
+        # A test can fail by chance on a slow tablet: try those once more...
+        log(f"  {len(new_fail)} test(s) failed - running them once more")
+        first_try = new_fail
+        new_fail = run_tests(python, new_fail, REPO, details)
+        failures -= first_try - new_fail          # failed by chance: not remembered as failing
+    if ok and new_fail:
+        # ...and a test that fails on the version running now too was not broken by this update.
+        before = tests_on_version(python, old, new_fail)
+        if before & new_fail:
+            log(f"  {len(before & new_fail)} of them fail on the current version too, so not because of this update: "
+                + ", ".join(sorted(before & new_fail)[:5]))
+            new_fail -= before
+    for name in sorted(new_fail)[:3]:
+        if details.get(name):
+            log(f"  {name}:\n" + "\n".join("    " + x for x in details[name].splitlines()[-12:]))
     if not ok or new_fail:
         why = "checks failed" if not ok else f"new test failures: {', '.join(sorted(new_fail)[:5])}"
         log(f"  the new version is NOT safe ({why}) - going back to {old[:7]}")
@@ -828,9 +899,11 @@ def update(p: dict[str, Path], *, python: str | None = None, log=print, discard_
             pip_install(python, log)
         rec.update(bad_commits=add_bad(rec, new), last_result=f"rolled back: {why}"[:300])
         save_json(p["update"], rec)
+        detail = "".join(f"\n\n{name}:\n{details[name][-800:]}" for name in sorted(new_fail)[:2] if details.get(name))
         send_alert(effective_settings(p), "an update was undone",
                    f"The tablet tried version {new[:7]} and went back to {old[:7]} because {why}.\n"
-                   "Nothing else changed; the system keeps running the previous version.")
+                   "Nothing else changed; the system keeps running the previous version."
+                   + (f"\n\nWhat failed (for your developer):{detail}" if detail else ""))
         return 4
     rec.update(previous=old, current=new, updated_at=time.time(), baseline_failures=sorted(failures),
                last_result=f"updated {old[:7]} -> {new[:7]}", changes=changes.splitlines()[:50])
@@ -1497,7 +1570,7 @@ def _main(argv=None) -> int:
         env = job_env(p, effective_settings(p))
         cmd = [sys.executable, "-m", "leadgen", "call-list"] + (["--day", args.day] if args.day else [])
         return subprocess.run(cmd, cwd=str(REPO), env=env).returncode
-    if args.cmd in ("update", "rollback", "import", "test-email", "record-tests", "replan"):
+    if args.cmd in ("update", "rollback", "import", "test-email", "replan"):
         # These change the code or a memory: never while a job is running in the same lane.
         lanes = {"test-email": ("outreach",), "replan": ("leads",)}.get(args.cmd, LANES)
         lock = JobLock(p, lanes)
@@ -1508,6 +1581,8 @@ def _main(argv=None) -> int:
             return _locked_command(args, p)
         finally:
             lock.release()
+    if args.cmd == "record-tests":
+        return _locked_command(args, p)          # tests use temporary folders: fine while jobs run
     if args.cmd == "setup":
         return wizard(p)
     if args.cmd == "switch":
@@ -1548,7 +1623,14 @@ def _locked_command(args, p: dict[str, Path]) -> int:
     if args.cmd == "test-email":
         return test_email(p, args.count)
     if args.cmd == "record-tests":
+        print("Running all the system's tests on this tablet (2-5 minutes) ...", flush=True)
         ok, failures = run_checks(sys.executable, Log(p, sys.stdout))
+        if failures:
+            # once more, to tell chance failures from real ones, and to show what went wrong
+            details: dict[str, str] = {}
+            failures = run_tests(sys.executable, failures, REPO, details)
+            for name in sorted(failures)[:3]:
+                print(f"\n{name}:\n" + "\n".join("    " + x for x in details.get(name, "").splitlines()[-15:]))
         rec = load_json(p["update"])
         rec.update(baseline_failures=sorted(failures), current=git("rev-parse", "HEAD", check=False))
         save_json(p["update"], rec)

@@ -867,3 +867,67 @@ def test_automatic_sending_over_two_weeks(tmp_path):
     bounced = {r["email"] for r in store.q("SELECT email FROM threads WHERE stage='bounced'")}
     assert bounced and all(counts[a] == 1 for a in bounced)  # a bounce ends it
     assert not [x for x in to_leads if x[1] not in {f"hi@shop{i}.in" for i in range(1, 501)}]
+
+
+def test_a_reply_in_an_unknown_character_set_is_still_read_and_never_blocks_the_inbox(tmp_path):
+    """Seen on 21 Nov 2026: one reply named the character set "ansi_x3.110-1983"; reading it raised LookupError
+    and stopped every inbox check (and so every reply and bounce) for a week."""
+    sess, client = sheet_with(LEADS[:3])
+    smtp, imap, clock = SmtpWorld(), ImapWorld(), Clock(ts(2026, 10, 14, 18))
+    store = OutreachStore(str(tmp_path / "o.sqlite"))
+    cfg = cfg_with(start_per_day=3, max_per_run=3)
+    runner(cfg, store, client, clock, smtp, imap).run()
+    first = {m["To"]: m for m in smtp.sent}
+    odd = (f"From: Asha <hello@leafcafe.in>\r\nTo: me@gmail.com\r\nSubject: Re: {first['hello@leafcafe.in']['Subject']}\r\n"
+           f"In-Reply-To: {first['hello@leafcafe.in']['Message-ID']}\r\nMessage-ID: <odd1@leafcafe.in>\r\n"
+           "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"ansi_x3.110-1983\"\r\n"
+           "Content-Transfer-Encoding: quoted-printable\r\n\r\nYes please send the price list=0D=0A\r\n").encode()
+    imap.add(odd)
+    imap.add(mail("events@royalbanquet.in", "me@gmail.com", "Re: x", "Not interested, please remove us.",
+                  in_reply_to=first["events@royalbanquet.in"]["Message-ID"]))
+    clock.t = ts(2026, 10, 15, 11)
+    code, s = runner(cfg, store, client, clock, smtp, imap).run()
+    assert not any("could not read the Gmail inbox" in n for n in s["notes"])
+    assert s["positive"] == 1 and s["negative"] == 1
+    assert status_of(sess, "key1") == "Interested - call now" and status_of(sess, "key3") == "Not interested (opted out)"
+
+
+def test_one_unreadable_message_is_skipped_and_the_rest_are_read(tmp_path, monkeypatch):
+    sess, client = sheet_with(LEADS[:1])
+    smtp, imap, clock = SmtpWorld(), ImapWorld(), Clock(ts(2026, 10, 14, 18))
+    store = OutreachStore(str(tmp_path / "o.sqlite"))
+    runner(cfg_with(), store, client, clock, smtp, imap).run()
+    first = smtp.sent[0]
+    imap.add(mail("hello@leafcafe.in", "me@gmail.com", "Re: x", "BROKEN", in_reply_to=first["Message-ID"]))
+    imap.add(mail("hello@leafcafe.in", "me@gmail.com", "Re: x", "Yes, send the rates", in_reply_to=first["Message-ID"]))
+    import leadgen.outreach.inbox as inbox_mod
+    real = inbox_mod.classify_reply
+
+    def picky(subject, body, headers=None):
+        if "BROKEN" in body:
+            raise ValueError("cannot parse this one")
+        return real(subject, body, headers)
+    monkeypatch.setattr(inbox_mod, "classify_reply", picky)
+    clock.t = ts(2026, 10, 15, 11)
+    code, s = runner(cfg_with(), store, client, clock, smtp, imap).run()
+    assert s["positive"] == 1 and not any("could not read" in n for n in s["notes"])
+    assert store.get("imap_last_uid") == imap.uidnext - 1          # moved past the bad one: never stuck again
+
+
+def test_kinds_of_replies_seen_in_the_first_weeks_are_classified_right():
+    # Invented wording modelled on the kinds of replies that came in (no real names or numbers).
+    cases = [
+        ("Hello, we appreciate your interest. However, we would like to inform you that currently, "
+         "we do not have any such requirements. We shall contact you in case any need arises in the future.", "negative"),
+        ("Dear Guest, thank you for writing to our guest contact centre. We acknowledge the receipt "
+         "of your email. Kindly use this unique Interaction ID #ABC-1 for any future correspondence.", "auto"),
+        ("Hello, thank you for reaching out to us! This is an automated acknowledgment. Your support ticket "
+         "has been created with Ticket ID: 1234", "auto"),
+        ("Hi, we have a resort outside the city. Would love to collaborate on the same. Please reach out to me.", "positive"),
+        ("Hi, please share more details on it.", "positive"),
+        ("Please send. Thanking you, the team.", "positive"),
+        ("yes", "positive"),
+        ("Not interested, please remove us.", "negative"),
+    ]
+    for text, want in cases:
+        assert classify_reply("Re: plants for you", text) == want, text

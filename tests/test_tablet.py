@@ -633,3 +633,49 @@ def test_an_interrupted_update_goes_back_and_is_tried_again(repos, monkeypatch):
     monkeypatch.setattr(tablet, "run_checks", real_checks)
     assert tablet.update(p, python="py", log=quiet) == RESTART       # next time: tested and installed
     assert _git(clone, "rev-parse", "HEAD") == v2
+
+
+def test_a_test_that_fails_by_chance_or_already_failed_before_does_not_block_an_update(repos, monkeypatch):
+    clone, commit, p = repos["clone"], repos["commit"], repos["p"]
+    quiet = lambda m: None  # noqa: E731
+    flaky, old_broken, real_bug = "tests.test_a::test_flaky", "tests.test_b::test_env", "tests.test_c::test_bug"
+    monkeypatch.setattr(tablet, "run_checks", lambda python, log, runner=None: (True, {flaky, old_broken}))
+    monkeypatch.setattr(tablet, "run_tests", lambda python, names, cwd, details=None: set(names) - {flaky})
+    monkeypatch.setattr(tablet, "tests_on_version", lambda python, commit, names: {old_broken} & set(names))
+    v2 = commit("v2", {"app.txt": "v2\n"})
+    assert tablet.update(p, python="py", log=quiet) == RESTART       # flaky passed on retry; env one failed before too
+    assert _git(clone, "rev-parse", "HEAD") == v2
+    assert tablet.load_json(p["update"])["baseline_failures"] == [old_broken]
+    alerts = []
+    monkeypatch.setattr(tablet, "send_alert", lambda s, subj, body: alerts.append(body) or True)
+    monkeypatch.setattr(tablet, "run_checks", lambda python, log, runner=None: (True, {old_broken, real_bug}))
+
+    def rerun(python, names, cwd, details=None):
+        if details is not None:
+            details[real_bug] = "AssertionError: assert 1 == 2"
+        return set(names)
+    monkeypatch.setattr(tablet, "run_tests", rerun)
+    commit("v3", {"app.txt": "v3\n"})
+    assert tablet.update(p, python="py", log=quiet) == 4               # a real new failure still undoes it
+    assert _git(clone, "rev-parse", "HEAD") == v2
+    assert "test_bug" in alerts[0] and "assert 1 == 2" in alerts[0]
+
+
+def test_tests_can_be_run_one_by_one_and_on_another_version(tmp_path, monkeypatch):
+    repo = tmp_path / "r"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests" / "test_x.py").write_text("def test_ok():\n    assert True\n\ndef test_bad():\n    assert 1 == 2\n")
+    for args in (["init", "-q", "-b", "main"], ["config", "user.email", "t@e"], ["config", "user.name", "t"],
+                 ["add", "-A"], ["commit", "-q", "-m", "v1"]):
+        _git(repo, *args)
+    v1 = _git(repo, "rev-parse", "HEAD")
+    (repo / "tests" / "test_x.py").write_text("def test_ok():\n    assert False\n\ndef test_bad():\n    assert 1 == 2\n")
+    _git(repo, "commit", "-q", "-am", "v2")
+    monkeypatch.setattr(tablet, "REPO", repo)
+    names = {"tests.test_x::test_ok", "tests.test_x::test_bad"}
+    details = {}
+    import sys
+    assert tablet.run_tests(sys.executable, names, repo, details) == names
+    assert "assert 1 == 2" in details["tests.test_x::test_bad"]
+    assert tablet.tests_on_version(sys.executable, v1, names) == {"tests.test_x::test_bad"}
+    assert not (tmp_path / "old").exists() and _git(repo, "worktree", "list").count("\n") == 0

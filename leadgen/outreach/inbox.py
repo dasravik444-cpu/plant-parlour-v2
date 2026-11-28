@@ -33,7 +33,29 @@ class InboxEvent:
 
 def _headers(raw: bytes) -> dict:
     msg = email.message_from_bytes(raw or b"", policy=policy.default)
-    return {k.lower(): str(v) for k, v in msg.items()}
+    out = {}
+    for k in msg.keys():
+        try:
+            out[k.lower()] = str(msg[k])
+        except Exception:  # noqa: BLE001 - an odd header must not hide the message
+            out[k.lower()] = str(msg.get_all(k, [""])[0])
+    return out
+
+
+def _part_text(part) -> str:
+    """A text part's content. Mail programs sometimes name a character set Python does not know (seen: a reply in
+    "ansi_x3.110-1983", which stopped every inbox check for a week): then the bytes are read as UTF-8, else Latin-1."""
+    try:
+        text = part.get_content()
+        return text if isinstance(text, str) else str(text)
+    except (LookupError, UnicodeError, ValueError, AssertionError):
+        data = part.get_payload(decode=True) or b""
+        for charset in ("utf-8", "latin-1"):
+            try:
+                return data.decode(charset)
+            except UnicodeDecodeError:
+                continue
+        return data.decode("utf-8", "replace")
 
 
 def _body_text(msg) -> str:
@@ -44,11 +66,11 @@ def _body_text(msg) -> str:
         for p in msg.walk():
             if p.get_content_maintype() == "text" or p.get_content_type() == "message/delivery-status":
                 try:
-                    texts.append(p.get_content() if p.get_content_type() != "message/delivery-status" else str(p))
-                except Exception:
+                    texts.append(_part_text(p) if p.get_content_type() != "message/delivery-status" else str(p))
+                except Exception:  # noqa: BLE001
                     texts.append(str(p.get_payload()))
         return "\n".join(t if isinstance(t, str) else str(t) for t in texts)
-    text = part.get_content()
+    text = _part_text(part)
     if part.get_content_type() == "text/html":
         text = re.sub(r"(?is)<(script|style).*?</\1>", " ", text)
         text = re.sub(r"(?i)<br\s*/?>|</p>|</div>", "\n", text)
@@ -61,6 +83,7 @@ class GmailInbox:
         self.address = address.lower()
         self.password = app_password.replace(" ", "")
         self.factory = imap_factory or (lambda: imaplib.IMAP4_SSL(IMAP_HOST, 993))
+        self.skipped: list[int] = []      # messages that could not be read (logged, never retried)
 
     def scan(self, *, known_emails: set[str], known_msgids: dict[str, str], last_uid: int | None, uidvalidity: str | None,
              max_messages: int = 400) -> tuple[list[InboxEvent], int, str]:
@@ -96,7 +119,14 @@ class GmailInbox:
                     ms = re.search(r"RFC822\.SIZE (\d+)", meta)
                     size = int(ms.group(1)) if ms else 0
                     newest = max(newest, uid)
-                    ev = self._consider(m, uid, size, _headers(item[1]), known_emails, known_msgids)
+                    try:
+                        ev = self._consider(m, uid, size, _headers(item[1]), known_emails, known_msgids)
+                    except (imaplib.IMAP4.abort, OSError):
+                        raise                    # the connection broke: try the whole batch again next run
+                    except Exception as exc:  # noqa: BLE001 - one unreadable message must never stop the others
+                        log.warning("inbox: message %s skipped (%s: %s)", uid, type(exc).__name__, exc)
+                        self.skipped.append(uid)
+                        continue
                     if ev:
                         events.extend(ev)
             return events, max(newest, uids[-1] if uids else last_uid), validity
