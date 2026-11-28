@@ -132,7 +132,7 @@ max_per_day = 350
 max_per_run = 60              # e-mails per hourly run (each run sends about 1/9 of the day's limit)
 min_gap_seconds = 30          # random pause between two e-mails
 max_gap_seconds = 80
-run_budget_minutes = 45       # each hourly run stops sending after this long
+run_budget_minutes = 50       # each hourly run stops sending after this long (PDFs take a little longer to send)
 window_start = "10:00"        # Indian business hours only
 window_end = "19:00"
 days = ["mon", "tue", "wed", "thu", "fri", "sat"]
@@ -146,6 +146,9 @@ pause_bounce_rate = 0.06      # ...from which sending pauses for 2 days (after a
 pause_min_sends = 100
 max_bounces_per_day = 10      # pause until tomorrow when 24 hours bring at least this many bounces...
 pause_day_bounce_rate = 0.10  # ...and they are at least this share of the e-mails sent
+# PDFs attached to every first e-mail (follow-ups refer to them). The tablet keeps them in
+# ~/.plant-parlour/attachments: download them from the chat, then `pp attach`. [] = no attachments.
+attachments = ["Plant-Parlour-brochure.pdf", "Plant-Parlour-our-plants.pdf"]
 
 [outreach.whatsapp]
 # New numbers per day in the "WhatsApp Queue" tab (you send each with one tap). Warm-up like e-mail:

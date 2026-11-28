@@ -931,3 +931,52 @@ def test_kinds_of_replies_seen_in_the_first_weeks_are_classified_right():
     ]
     for text, want in cases:
         assert classify_reply("Re: plants for you", text) == want, text
+
+
+def test_first_emails_carry_the_pdfs_and_follow_ups_refer_to_them(tmp_path, monkeypatch):
+    folder = tmp_path / "attach"
+    folder.mkdir()
+    (folder / "rates.pdf").write_bytes(b"%PDF-1.7 rates")
+    (folder / "photos.pdf").write_bytes(b"%PDF-1.7 photos")
+    monkeypatch.setenv("PP_ATTACH_DIR", str(folder))
+    sess, client = sheet_with(LEADS[:2])
+    store = OutreachStore(str(tmp_path / "o.sqlite"))
+    smtp, clock = SmtpWorld(), Clock(ts(2026, 10, 14, 18))
+    # one lead e-mailed before the PDFs existed: its follow-up must not mention them
+    cfg_plain = cfg_with(follow_up_days=[4], start_per_day=1)
+    runner(cfg_plain, store, client, clock, smtp).run()
+    assert not list(smtp.sent[0].iter_attachments())
+    cfg = cfg_with(follow_up_days=[4], attachments=["rates.pdf", "photos.pdf"])
+    clock.t = ts(2026, 10, 15, 18)
+    code, s = runner(cfg, store, client, clock, smtp).run()
+    first = smtp.sent[1]
+    assert [a.get_filename() for a in first.iter_attachments()] == ["rates.pdf", "photos.pdf"]
+    assert next(first.iter_attachments()).get_content() == b"%PDF-1.7 rates"
+    assert "attached our rates and real photos" in first.get_body(("plain",)).get_content()
+    clock.t = ts(2026, 10, 19, 18)                              # both follow-ups are due
+    runner(cfg, store, client, clock, smtp).run()
+    fups = {m["To"]: m for m in smtp.sent[2:]}
+    assert len(fups) == 2 and all(not list(m.iter_attachments()) for m in fups.values())
+    assert "rates and photos of our plants are in my earlier e-mail" in fups[first["To"]].get_content()
+    other = next(m for to, m in fups.items() if to != first["To"])
+    assert "earlier e-mail" not in other.get_content() and "price list" in other.get_content()
+
+
+def test_a_missing_pdf_is_noted_and_the_emails_still_go(tmp_path, monkeypatch):
+    folder = tmp_path / "attach"
+    folder.mkdir()
+    (folder / "rates.pdf").write_bytes(b"%PDF-1.7 rates")
+    monkeypatch.setenv("PP_ATTACH_DIR", str(folder))
+    sess, client = sheet_with(LEADS[:1])
+    smtp, clock = SmtpWorld(), Clock(ts(2026, 10, 14, 18))
+    cfg = cfg_with(attachments=["rates.pdf", "photos.pdf"])
+    code, s = runner(cfg, OutreachStore(str(tmp_path / "o.sqlite")), client, clock, smtp).run()
+    assert len(smtp.sent) == 1 and [a.get_filename() for a in smtp.sent[0].iter_attachments()] == ["rates.pdf"]
+    assert any("attachment missing: photos.pdf" in n for n in s["notes"])
+
+
+def test_replies_seen_in_late_november_are_classified_right():
+    assert classify_reply("Re: x", "Thanks for reaching out. We won't be proceeding with this. Best regards") == "negative"
+    assert classify_reply("Re: x", "This is an auto-acknowledgement email. Ticket 6267ff51 has been assigned to it.") == "auto"
+    assert classify_reply("Re: x", "Please share your product brochure along with a few actual photos") == "positive"
+

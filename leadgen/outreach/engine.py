@@ -12,6 +12,7 @@ import random
 import re
 import time
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 from ..enrich.phones import display_phone, parse_phone
 from ..sheets import SheetsClient, SheetsError
@@ -37,6 +38,12 @@ LEVEL_KEY, LEVEL_LOG_KEY, ALERTS_KEY = "email_level", "email_level_log", "owner_
 # What a warning from Gmail or from bounces does to the next day's limit: (factor, sending days without a rise).
 CUTS = {"blocked": (0.5, 5), "limit": (0.6, 3), "bounces": (0.7, 3)}
 FLAG_RANK = {"": 0, "bounces_day": 1, "bounces": 2, "limit": 3, "blocked": 4}
+
+
+def _body(msg) -> str:
+    """The text of an e-mail we built (with PDFs attached it is multipart)."""
+    part = msg.get_body(preferencelist=("plain",)) or msg
+    return part.get_content().strip()
 
 
 def _minutes(hhmm: str) -> int:
@@ -95,6 +102,7 @@ class Outreach:
             mx_check = MXChecker(enabled=bool(cfg["enrich"].get("check_email_mx", True))).has_mx
         self.mx_check = mx_check
         self.stop_requested = False
+        self.files = self._load_attachments()
         self.notes: list[str] = []
         self.code = 0
         self.stats = {"new": 0, "followups": 0, "bounces": 0, "positive": 0, "negative": 0, "other": 0,
@@ -108,6 +116,29 @@ class Outreach:
         self.by_key: dict[str, Lead] = {}
 
     # ------------------------------------------------------------------ helpers
+    def _load_attachments(self) -> list[tuple[str, bytes]]:
+        """The owner's PDFs for first e-mails. A missing or too large file is left out (and noted), never a stop."""
+        e = self.o["email"]
+        names = [n.strip() for n in e.get("attachments") or []]
+        self.attach_notes: list[str] = []
+        if not names:
+            return []
+        folder = Path(os.environ.get("PP_ATTACH_DIR", "").strip() or "attachments")
+        files, total = [], 0
+        for name in names:
+            path = folder / name
+            try:
+                data = path.read_bytes()
+            except OSError:
+                self.attach_notes.append(f"attachment missing: {name} (pp attach puts it in place) - e-mails go without it")
+                continue
+            if total + len(data) > int(e.get("max_attachment_mb", 8)) * 1024 * 1024:
+                self.attach_notes.append(f"attachment {name} left out: the files together exceed {e.get('max_attachment_mb', 8)} MB")
+                continue
+            files.append((name, data))
+            total += len(data)
+        return files
+
     def _local(self, ts=None):
         return local_now(self.cfg.tz, self.now() if ts is None else ts)
 
@@ -460,6 +491,7 @@ class Outreach:
             return
         local = self._local()
         today = local.date().isoformat()
+        self.notes.extend(self.attach_notes)
         cap = self._daily_cap(today)
         used = self.store.scalar("SELECT COUNT(*) FROM sends WHERE day=? AND status IN ('sent','invalid')", (today,), 0)
         self.cap, self.used_today = cap, used
@@ -469,7 +501,7 @@ class Outreach:
             for item in self._pick(n):
                 msg = self._compose(item)
                 self.preview.append([today, item["lead"].lead_id, item["lead"].business, item["email"],
-                                     msg["Subject"], msg.get_content().strip(), item["lead"].key])
+                                     msg["Subject"], _body(msg), item["lead"].key])
             self.stats["planned"] = len(self.preview)
             self._dry_run_login_check()
             return
@@ -601,10 +633,13 @@ class Outreach:
         addr = self.sender.address if self.sender else "you@example.com"
         if item["kind"] == "new":
             subject = T.render(T.pick(e.get("subjects") or T.SUBJECTS, lead.key), ctx)
-            body = T.render(e.get("first") or T.FIRST_EMAIL, ctx)
-            return build_message(sender_name=s.get("name", ""), sender_addr=addr, to=item["email"], subject=subject, body=body)
+            body = T.render(e.get("first") or (T.FIRST_EMAIL_FILES if self.files else T.FIRST_EMAIL), ctx)
+            return build_message(sender_name=s.get("name", ""), sender_addr=addr, to=item["email"], subject=subject, body=body,
+                                 attachments=self.files)
         t = item["thread"]
-        follow_ups = e.get("follow_ups") or T.FOLLOW_UPS
+        since = float(self.store.get("attachments_since", 0) or 0)
+        had_files = bool(since) and (t["first_sent"] or 0) >= since     # the first e-mail carried the PDFs
+        follow_ups = e.get("follow_ups") or (T.FOLLOW_UPS_FILES if had_files else T.FOLLOW_UPS)
         body = T.render(follow_ups[min(item["step"] - 2, len(follow_ups) - 1)], ctx)
         subject = t["subject"] if (t["subject"] or "").lower().startswith("re:") else f"Re: {t['subject']}"
         ids = self.store.msgids(t)
@@ -645,7 +680,7 @@ class Outreach:
                     continue
                 self._record(item, msg, res)
                 self.sent_log.append([item["lead"].lead_id, item["lead"].business, item["email"], res.status,
-                                      msg["Subject"], msg.get_content().strip()])
+                                      msg["Subject"], _body(msg)])
                 if res.ok:
                     temp_failures = 0
                     continue
@@ -696,6 +731,8 @@ class Outreach:
                 self._set_status(lead, STATUS_BOUNCED)
                 return
             if item["thread"] is None:
+                if self.files and not self.store.get("attachments_since"):
+                    self.store.set("attachments_since", now)
                 next_due = now + fu[0] * 86400 if fu else None
                 self.store.conn.execute(
                     "INSERT INTO threads(email,lead_key,lead_id,business,domain,stage,step,subject,msgids,first_sent,last_sent,next_due,updated_at) "

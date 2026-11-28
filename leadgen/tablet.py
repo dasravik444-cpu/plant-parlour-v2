@@ -71,7 +71,7 @@ def paths(base: Path | None = None) -> dict[str, Path]:
     return {"home": h, "settings": h / "settings.env", "key": h / "service-account.json", "state": h / "state",
             "db": h / "state" / "leadgen.sqlite", "outreach_db": h / "state" / "outreach.sqlite", "logs": h / "logs",
             "backups": h / "backups", "status": h / "status.json", "update": h / "update" / "update.json",
-            "lock": h / "scheduler.lock", "pid": h / "scheduler.pid",
+            "lock": h / "scheduler.lock", "pid": h / "scheduler.pid", "attach": h / "attachments",
             "reports": h / "state" / "reports"}
 
 
@@ -194,6 +194,7 @@ def job_env(p: dict[str, Path], settings: dict[str, str], base_env: dict | None 
     elif p["key"].exists():
         env["GOOGLE_SERVICE_ACCOUNT_FILE"] = str(p["key"])
     env["OUTREACH_LIVE"] = "true" if truthy(settings.get("OUTREACH_LIVE")) else ""
+    env["PP_ATTACH_DIR"] = str(p["attach"])
     return env
 
 
@@ -1052,6 +1053,50 @@ def find_downloads(pattern: str) -> list[Path]:
     return sorted(found.values(), key=lambda f: f.stat().st_mtime, reverse=True)
 
 
+def configured_attachments() -> list[str]:
+    try:
+        from .config import load_config
+
+        return list(load_config(str(REPO / "config" / "plant-parlour.toml"))["outreach"]["email"].get("attachments") or [])
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def attach_from_downloads(p: dict[str, Path]) -> int:
+    """Copy the PDFs the e-mails carry from Downloads into the tablet's attachments folder (newest copy of each;
+    Android may have added " (1)" to a name)."""
+    names = configured_attachments()
+    if not names:
+        print("No attachments are set in the campaign config ([outreach.email] attachments).")
+        return 0
+    p["attach"].mkdir(parents=True, exist_ok=True)
+    missing = []
+    for name in names:
+        stem = Path(name).stem
+        found = [f for f in find_downloads(f"{stem}*.pdf") if f.read_bytes()[:5] == b"%PDF-"]
+        if found:
+            shutil.copyfile(found[0], p["attach"] / name)
+            print(f"  [OK] {name}  ({found[0].stat().st_size / 1048576:.1f} MB, from {found[0].name})")
+        elif (p["attach"] / name).exists():
+            print(f"  [OK] {name}  (already in place)")
+        else:
+            missing.append(name)
+            print(f"  [!!] {name} not found in Downloads - download it from the chat first")
+    print("The e-mails carry these from the next outreach run." if not missing else
+          "Until the missing file is there, the e-mails go without it.")
+    return 1 if missing else 0
+
+
+def attachments_line(p: dict[str, Path]) -> str:
+    names = configured_attachments()
+    if not names:
+        return ""
+    have = [n for n in names if (p["attach"] / n).exists()]
+    size = sum((p["attach"] / n).stat().st_size for n in have) / 1048576
+    line = f"  Attached to first e-mails: {len(have)} of {len(names)} PDFs ({size:.1f} MB)"
+    return line + ("" if len(have) == len(names) else "  - MISSING: " + ", ".join(sorted(set(names) - set(have))) + " (pp attach)")
+
+
 def is_service_account_key(path: Path) -> str:
     """The service account's e-mail when this file is a Google service-account key, else ''."""
     try:
@@ -1157,6 +1202,8 @@ def email_status_lines(p: dict[str, Path], now_ts: float, settings: dict[str, st
     if lvl.get("day") == today:
         head += f"; today's limit {lvl.get('cap')} ({lvl.get('why', '')})"
     lines.append(head)
+    if attachments_line(p):
+        lines.append(attachments_line(p))
     for day, sent, fups, bad in rows:
         d = datetime.fromisoformat(day)
         lim = f" of {log_rows[day]}" if day in log_rows else ""
@@ -1538,6 +1585,7 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--count", type=int, default=2)
     sub.add_parser("record-tests", help="remember which tests fail on this tablet now (used by the updater)")
     sub.add_parser("replan", help="re-plan the area after the area or number of days changed (leads are kept)")
+    sub.add_parser("attach", help="put the PDFs the e-mails carry in place (from Downloads)")
     c = sub.add_parser("calls", help="make today's call list in the Google Sheet now")
     c.add_argument("--day", default="", help="another day (YYYY-MM-DD)")
     w = sub.add_parser("switch", help="turn a part on or off")
@@ -1582,7 +1630,9 @@ def _main(argv=None) -> int:
         finally:
             lock.release()
     if args.cmd == "record-tests":
-        return _locked_command(args, p)          # tests use temporary folders: fine while jobs run
+        return _locked_command(args, p)
+    if args.cmd == "attach":
+        return attach_from_downloads(p)          # tests use temporary folders: fine while jobs run
     if args.cmd == "setup":
         return wizard(p)
     if args.cmd == "switch":

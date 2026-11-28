@@ -33,6 +33,34 @@ Thanks,
 
 If you'd rather not hear from me, reply "no" and I won't write again."""
 
+# Used instead when the owner's PDFs (rates, photos) go with the first e-mail ([outreach.email] attachments).
+FIRST_EMAIL_FILES = """{greeting}
+
+I'm {sender_first} from {sender_business}, a wholesale plant supplier in {sender_city}. {intro} {hook}
+
+We supply indoor, outdoor and flowering plants, planters and green walls at wholesale prices, and can also take care of styling and regular plant maintenance. I've attached our rates and real photos of our plants.
+
+If anything catches your eye, just reply here or WhatsApp me on {sender_phone}, and I'll suggest plants for {business}.
+
+Thanks,
+{sender_name}
+{sender_business}, {sender_city}
+{sender_phone}
+
+If you'd rather not hear from me, reply "no" and I won't write again."""
+
+FOLLOW_UPS_FILES = [
+    """{greeting}
+
+Just bringing this back to the top of your inbox. Our rates and photos of our plants are in my earlier e-mail - if plants for {business} are on your list, a one-word "yes" is enough and I'll call or WhatsApp you.
+
+{sender_name}
+{sender_business}
+{sender_phone}
+
+(Reply "no" and I won't follow up again.)""",
+]
+
 FOLLOW_UPS = [
     """{greeting}
 

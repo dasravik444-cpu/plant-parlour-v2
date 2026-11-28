@@ -62,7 +62,10 @@ DEFAULTS: dict = {
                   # hours have max_bounces_per_day bounces or more AND pause_day_bounce_rate of the e-mails sent
                   "hold_bounce_rate": 0.04, "pause_bounce_rate": 0.06, "pause_min_sends": 100,
                   "max_bounces_per_day": 10, "pause_day_bounce_rate": 0.10, "run_budget_minutes": 35,
-                  "subjects": [], "first": "", "follow_ups": []},
+                  "subjects": [], "first": "", "follow_ups": [],
+                  # PDFs sent with every first e-mail (file names in the folder PP_ATTACH_DIR; on the tablet
+                  # ~/.plant-parlour/attachments, filled with `pp attach`). Follow-ups refer to them, without files.
+                  "attachments": [], "max_attachment_mb": 8},
         "whatsapp": {"enabled": True, "start_per_day": 20, "step": 10, "step_every_days": 3, "max_per_day": 50,
                      "include_mobiles": True, "message": "", "opted_in_message": ""},
         "boost_categories": ["event_planner", "banquet_venue", "nursery_florist", "interior_designer", "landscaper", "hotel"],
@@ -186,6 +189,10 @@ def _outreach_errors(o: dict) -> list[str]:
     int_in("max_per_run", 1, 100)
     int_in("max_bounces_per_day", 1, 50)
     int_in("pause_min_sends", 1, 1000)
+    int_in("max_attachment_mb", 1, 20)
+    att = e.get("attachments")
+    if not (isinstance(att, list) and all(isinstance(x, str) and x.strip() and "/" not in x for x in att)):
+        errors.append('outreach.email.attachments must be a list of file names, e.g. ["rates.pdf"]')
     try:
         if not 20 <= float(e["min_gap_seconds"]) <= float(e["max_gap_seconds"]) <= 3600:
             errors.append("outreach.email gaps must satisfy 20 <= min_gap_seconds <= max_gap_seconds <= 3600")

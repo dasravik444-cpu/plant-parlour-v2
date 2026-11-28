@@ -31,6 +31,8 @@ FOLIAGE = [("10", "Peace lily"), ("11", "Aglaonema"), ("18", "Philodendron & mon
 MORE = [("08", "Adenium (desert rose)"), ("15", "Star fruit"), ("05", "Young plants in grow bags"),
         ("07", "Mondo grass"), ("13", "Shrubs ready to plant")]
 GRAFT = ("26", "A graft joint on a rubber plant")
+# Small enough to attach to every outreach e-mail (about 2 MB), still sharp on a phone or a printout.
+SCALE, QUALITY = 0.62, 74
 
 CSS = B.CSS + f"""
 .ph {{ border-radius: 12px; overflow: hidden; background: {B.PANEL}; }}
@@ -76,6 +78,7 @@ EXTRA_ICONS = {
 
 
 def photo_uri(folder: Path, name: str, long_side: int = 1400) -> str:
+    long_side = int(long_side * SCALE)
     """The photo, only resized (no filters), as an embedded JPEG."""
     from PIL import Image, ImageOps
 
@@ -83,7 +86,7 @@ def photo_uri(folder: Path, name: str, long_side: int = 1400) -> str:
         im = ImageOps.exif_transpose(im).convert("RGB")
         im.thumbnail((long_side, long_side))
         buf = io.BytesIO()
-        im.save(buf, "JPEG", quality=84, optimize=True)
+        im.save(buf, "JPEG", quality=QUALITY, optimize=True, progressive=True)
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 

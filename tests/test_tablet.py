@@ -679,3 +679,22 @@ def test_tests_can_be_run_one_by_one_and_on_another_version(tmp_path, monkeypatc
     assert "assert 1 == 2" in details["tests.test_x::test_bad"]
     assert tablet.tests_on_version(sys.executable, v1, names) == {"tests.test_x::test_bad"}
     assert not (tmp_path / "old").exists() and _git(repo, "worktree", "list").count("\n") == 0
+
+
+def test_pp_attach_copies_the_newest_pdfs_from_downloads(tmp_path, monkeypatch, capsys):
+    p = tablet.paths(tmp_path / "home")
+    dl = tmp_path / "Download"
+    dl.mkdir()
+    (dl / "Plant-Parlour-brochure.pdf").write_bytes(b"%PDF-old")
+    newer = dl / "Plant-Parlour-brochure (1).pdf"
+    newer.write_bytes(b"%PDF-new")
+    os.utime(dl / "Plant-Parlour-brochure.pdf", (1, 1))
+    monkeypatch.setattr(tablet, "download_dirs", lambda: [dl])
+    monkeypatch.setattr(tablet, "configured_attachments", lambda: ["Plant-Parlour-brochure.pdf", "Plant-Parlour-our-plants.pdf"])
+    assert tablet.attach_from_downloads(p) == 1                      # the photo PDF is not downloaded yet
+    assert (p["attach"] / "Plant-Parlour-brochure.pdf").read_bytes() == b"%PDF-new"
+    assert "not found in Downloads" in capsys.readouterr().out
+    (dl / "Plant-Parlour-our-plants.pdf").write_bytes(b"%PDF-photos")
+    assert tablet.attach_from_downloads(p) == 0
+    assert "2 of 2 PDFs" in tablet.attachments_line(p)
+    assert tablet.job_env(p, {})["PP_ATTACH_DIR"] == str(p["attach"])
