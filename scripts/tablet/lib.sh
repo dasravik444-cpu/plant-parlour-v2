@@ -63,7 +63,7 @@ pp_guest() {
     fi
   fi
   proot-distro login "$PP_CONTAINER" --shared-home --work-dir "$PP_GUEST_REPO" "${extra[@]}" -- \
-    /usr/bin/env PATH="$PP_GUEST_PATH" PP_HOME="$PP_GUEST_DATA" PYTHONUTF8=1 "$@"
+    /usr/bin/env PATH="$PP_GUEST_PATH" PP_HOME="$PP_GUEST_DATA" PYTHONUTF8=1 PP_FIX_DNS=1 "$@"
 }
 
 # python -m leadgen tablet ...

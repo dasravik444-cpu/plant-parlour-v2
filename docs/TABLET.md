@@ -129,6 +129,27 @@ topped up. The last 14 days of lists stay; an older one is removed only if nothi
 stay in the Leads tab anyway). To get a PDF: open the tab in the Google Sheets app, then menu > Share & export >
 Save as > PDF. To make it right now: `pp calls` (another day: `pp calls --day 2026-11-09`).
 
+## Alarm when the tablet goes silent (free, 3 minutes, once)
+
+The tablet e-mails you about problems it can see. If the tablet is off, Termux was closed or the internet is down,
+it cannot. For that, healthchecks.io (free) waits for a "still alive" from the tablet every 10 minutes and e-mails
+you when they stop, and again when they come back.
+
+1. On your phone, open **healthchecks.io**, sign up with your main Gmail.
+2. Add a check called `Plant Parlour`: **Period 10 minutes**, **Grace time 30 minutes**. Save.
+3. Copy its **ping URL** (it starts with `https://hc-ping.com/`).
+4. In Termux: `pp healthcheck https://hc-ping.com/paste-yours-here`
+
+`pp status` then shows "Alarm when the tablet goes silent: ON". A `pp stop` on purpose also sends the "DOWN"
+e-mail - ignore that one.
+
+## If an alert e-mail arrives
+
+Most problems fix themselves: the robot tries again at its next time, restarts itself if it stopped, and fixes its
+internet names (DNS) when the network changes. A sending pause for bounces ends by itself. When an e-mail says it
+keeps failing, or the alarm says the tablet is silent: open Termux, then `pp status`, then `pp restart`. Send a
+photo of `pp status` and `pp logs` if it still says PROBLEM.
+
 ## The `pp` command
 
 Type `pp` in Termux for a menu, or:
@@ -147,6 +168,9 @@ Type `pp` in Termux for a menu, or:
 | `pp run daily` | run today's lead generation now (`followup`, `outreach`, `backup` too) |
 | `pp import` | load memory files from Downloads again |
 | `pp check` | test the Google Sheet and Gmail connections |
+| `pp healthcheck URL` | the alarm when the tablet goes silent (see above) |
+| `pp attach` | put the PDFs the e-mails carry in place (download them to Downloads first) |
+| `pp selftest` | run all the system's tests on the tablet |
 | `pp replan` | only after changing the area or the number of days in the config (leads are kept) |
 | `pp setup` | repair the installation (the setup again) |
 

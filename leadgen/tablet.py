@@ -54,7 +54,7 @@ EXTRA_PACKAGES = ["duckdb>=1.1", "curl_cffi>=0.7", "pytest>=8"]
 # settings.env keys, in the order the file is written
 SETTING_KEYS = ["PP_SHEET_ID", "GOOGLE_SERVICE_ACCOUNT_FILE", "OUTREACH_GMAIL_ADDRESS", "OUTREACH_GMAIL_APP_PASSWORD",
                 "OUTREACH_SENDER_PHONE", "OUTREACH_NOTIFY_EMAIL", "LEADGEN_ENABLED", "OUTREACH_ENABLED", "OUTREACH_LIVE",
-                "AUTO_UPDATE", "GOOGLE_PLACES_API_KEY", "FOURSQUARE_API_KEY", "BRAVE_API_KEY"]
+                "AUTO_UPDATE", "GOOGLE_PLACES_API_KEY", "FOURSQUARE_API_KEY", "BRAVE_API_KEY", "HEALTHCHECK_URL"]
 SECRET_KEYS = ("OUTREACH_GMAIL_APP_PASSWORD", "GOOGLE_PLACES_API_KEY", "FOURSQUARE_API_KEY", "BRAVE_API_KEY")
 SWITCH_DEFAULTS = {"LEADGEN_ENABLED": "true", "OUTREACH_ENABLED": "true", "OUTREACH_LIVE": "true", "AUTO_UPDATE": "true"}
 PASSED_TO_JOBS = ("PP_SHEET_ID", "OUTREACH_GMAIL_ADDRESS", "OUTREACH_GMAIL_APP_PASSWORD", "OUTREACH_SENDER_PHONE",
@@ -382,6 +382,26 @@ class Tablet:
             st.setdefault("scheduler", {})["heartbeat"] = self.now()
             st["scheduler"]["running_job"] = self.current
         self.change_status(beat)
+        self._ping_health()
+
+    def _ping_health(self) -> None:
+        """'Still alive' to healthchecks.io every 10 minutes (if set up): when these stop - tablet off, Termux
+        closed, no internet - healthchecks.io e-mails the owner, which nothing on the tablet itself can do."""
+        if self.now() - getattr(self, "_last_ping", 0) < 600:
+            return
+        self._last_ping = self.now()
+        url = effective_settings(self.p).get("HEALTHCHECK_URL", "").strip()
+        if not url.startswith("https://"):
+            return
+        import threading
+        import urllib.request
+
+        def ping():
+            try:
+                urllib.request.urlopen(url, timeout=15).read(64)
+            except Exception:  # noqa: BLE001 - no internet now: healthchecks.io notices the silence
+                pass
+        threading.Thread(target=ping, daemon=True).start()
 
     # -- jobs --
     def run_job(self, job: Job, *, manual: bool = False) -> int:
@@ -395,6 +415,7 @@ class Tablet:
             lock.release()
 
     def _run_job(self, job: Job, manual: bool) -> int:
+        fix_dns()
         settings = effective_settings(self.p)
         started = self.now()
 
@@ -542,6 +563,7 @@ class Tablet:
             for js in st.get("jobs", {}).values():
                 js["running"] = False         # a job cut off by a restart is not running any more
         self.change_status(started)
+        fix_dns(self.log)
         self.log(f"scheduler started (version {version})")
         if gap:
             self._report_gap(*gap)
@@ -588,6 +610,50 @@ class Tablet:
 
 
 # ------------------------------------------------------------------ helpers
+DNS_V4 = "nameserver 8.8.8.8\nnameserver 1.1.1.1\nnameserver 8.8.4.4\noptions timeout:3 attempts:3\n"
+DNS_V6 = "nameserver 2001:4860:4860::6464\nnameserver 2001:4860:4860::64\noptions timeout:3 attempts:3\n"
+
+
+def _reach(host: str, port: int, timeout: float = 4) -> bool:
+    import socket
+
+    try:
+        fam = socket.AF_INET6 if ":" in host else socket.AF_INET
+        with socket.socket(fam, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            s.connect((host, port))
+        return True
+    except OSError:
+        return False
+
+
+def fix_dns(log=None, path: Path = Path("/etc/resolv.conf"), reach=_reach) -> str:
+    """Internet names inside Ubuntu (inside Termux). proot-distro gives it Google's DNS at 8.8.8.8, which needs IPv4;
+    some networks in India (Jio, for example) have only IPv6, and then every lookup fails ("Temporary failure in name
+    resolution"). Checked before each job, because the tablet can move between networks (taken over from the clinic
+    robot's dns.sh). Only inside the tablet's Ubuntu (PP_FIX_DNS=1). Returns what it did."""
+    if os.environ.get("PP_FIX_DNS") != "1":
+        return "skipped"
+    if reach("1.1.1.1", 443) or reach("8.8.8.8", 53):
+        want = DNS_V4
+    elif reach("2001:4860:4860::6464", 53):
+        want = DNS_V6
+    else:
+        return "offline"                       # no internet just now: leave it as it is
+    try:
+        if path.read_text(encoding="utf-8") == want:
+            return "ok"
+    except OSError:
+        pass
+    try:
+        path.write_text(want, encoding="utf-8")
+    except OSError:
+        return "not writable"
+    if log:
+        log("internet names (DNS) set for this network (" + ("IPv6 only" if want == DNS_V6 else "IPv4") + ")")
+    return "set"
+
+
 def log_tail(path: Path, n: int) -> str:
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -1087,6 +1153,35 @@ def attach_from_downloads(p: dict[str, Path]) -> int:
     return 1 if missing else 0
 
 
+def set_healthcheck(p: dict[str, Path], url: str) -> int:
+    url = url.strip()
+    s = read_settings(p["settings"])
+    if url.lower() in ("off", "none", "-"):
+        s.pop("HEALTHCHECK_URL", None)
+        write_settings(p["settings"], s)
+        print("Alarm removed: healthchecks.io is no longer told.")
+        return 0
+    if not url:
+        cur = s.get("HEALTHCHECK_URL", "")
+        print(f"Alarm: {'ON - ' + cur if cur else 'not set up (see docs/TABLET.md, Alarm)'}")
+        return 0
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+/[A-Za-z0-9_/.-]+", url):
+        print("That does not look like a ping URL - copy it from healthchecks.io (it starts with https://hc-ping.com/).")
+        return 1
+    s["HEALTHCHECK_URL"] = url
+    write_settings(p["settings"], s)
+    import urllib.request
+
+    try:
+        urllib.request.urlopen(url, timeout=15).read(64)
+        print("Alarm ON: healthchecks.io got the first 'still alive'. From now on it hears from the tablet every 10 "
+              "minutes and e-mails you if that stops (restart Plant Parlour once:  pp restart).")
+    except Exception as exc:  # noqa: BLE001
+        print(f"Saved, but healthchecks.io could not be reached just now ({type(exc).__name__}). It is tried again "
+              "every 10 minutes.")
+    return 0
+
+
 def attachments_line(p: dict[str, Path]) -> str:
     names = configured_attachments()
     if not names:
@@ -1235,6 +1330,8 @@ def status_text(p: dict[str, Path], now_ts: float | None = None) -> str:
                      (f" - working on: {JOBS[running].title}" if running in JOBS else " - waiting for the next job"))
     else:
         lines.append(f"Scheduler: NOT RUNNING (last seen {fmt_ts(hb)}). Start it with:  pp start")
+    lines.append("Alarm when the tablet goes silent: " + ("ON (healthchecks.io)" if settings.get("HEALTHCHECK_URL")
+                                                             else "not set up (pp healthcheck, docs/TABLET.md)"))
     lines.append(f"Version: {git_head_short()}  |  automatic updates: {'on' if truthy(settings.get('AUTO_UPDATE')) else 'OFF'}"
                  f"  |  last update check: {fmt_ts(rec.get('last_check'))} ({rec.get('last_result', '-')})")
     gap = sch.get("last_gap")
@@ -1586,6 +1683,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("record-tests", help="remember which tests fail on this tablet now (used by the updater)")
     sub.add_parser("replan", help="re-plan the area after the area or number of days changed (leads are kept)")
     sub.add_parser("attach", help="put the PDFs the e-mails carry in place (from Downloads)")
+    hc = sub.add_parser("healthcheck", help="e-mail alarm when the tablet goes silent (healthchecks.io ping URL)")
+    hc.add_argument("url", nargs="?", default="", help="https://hc-ping.com/... ('off' to remove)")
     c = sub.add_parser("calls", help="make today's call list in the Google Sheet now")
     c.add_argument("--day", default="", help="another day (YYYY-MM-DD)")
     w = sub.add_parser("switch", help="turn a part on or off")
@@ -1632,7 +1731,9 @@ def _main(argv=None) -> int:
     if args.cmd == "record-tests":
         return _locked_command(args, p)
     if args.cmd == "attach":
-        return attach_from_downloads(p)          # tests use temporary folders: fine while jobs run
+        return attach_from_downloads(p)
+    if args.cmd == "healthcheck":
+        return set_healthcheck(p, args.url)          # tests use temporary folders: fine while jobs run
     if args.cmd == "setup":
         return wizard(p)
     if args.cmd == "switch":

@@ -266,7 +266,9 @@ class Runner:
         from .enrich.extract import host_of, registrable
         from .quality import is_aggregator
 
-        mx = self.mx if getattr(self.mx, "enabled", False) else MXChecker(enabled=True)
+        if not getattr(self.mx, "enabled", False):
+            return      # without the mail-server check no guess is allowed (and tests never look up real domains)
+        mx = self.mx
         rows = self.db.q("SELECT key, website FROM places WHERE qualified=1 AND excluded IS NULL AND merged_into IS NULL "
                          "AND qualified_date=? AND website!='' ORDER BY lead_no DESC", (self.today,))
         # Own small time budget (the main loop has usually spent the deadline by now); leave room for the sheet sync.

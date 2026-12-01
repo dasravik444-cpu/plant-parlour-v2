@@ -716,7 +716,7 @@ def test_many_bounces_in_a_day_pause_until_tomorrow_and_count_again_after(tmp_pa
     cfg = cfg_with(start_per_day=30, max_per_day=30, max_per_run=30, max_bounces_per_day=10, pause_day_bounce_rate=0.1,
                    min_gap_seconds=20, max_gap_seconds=30, window_end="18:59")
     code, s = runner(cfg, store, client, clock, smtp).run()
-    assert code == 2 and s["bounces"] == 10 and s["new"] == 0
+    assert code == 0 and s["bounces"] == 10 and s["new"] == 0      # the brake working is not a robot problem
     assert any("SENDING PAUSED" in n and "10 bounces" in n for n in s["notes"])
     assert store.get("email_level")["flag"] == "bounces_day"
     alert = smtp.to("owner@example.com")
@@ -735,7 +735,7 @@ def test_high_weekly_bounce_rate_pauses_two_days_once(tmp_path):
     sent_on(store, "2026-10-14", 7, status="bounced", at=clock.t - 2 * 86400)   # 7% of 100 in the week
     smtp = SmtpWorld()
     code, s = runner(cfg_with(), store, client, clock, smtp).run()
-    assert code == 2 and smtp.sent == [s for s in smtp.sent if s["To"] == "owner@example.com"]
+    assert code == 0 and smtp.sent == [s for s in smtp.sent if s["To"] == "owner@example.com"]
     assert any("bounce rate 7.0%" in n for n in s["notes"])
     clock.t = ts(2026, 10, 17, 11)
     runner(cfg_with(), store, client, clock, smtp).run()
@@ -980,3 +980,12 @@ def test_replies_seen_in_late_november_are_classified_right():
     assert classify_reply("Re: x", "This is an auto-acknowledgement email. Ticket 6267ff51 has been assigned to it.") == "auto"
     assert classify_reply("Re: x", "Please share your product brochure along with a few actual photos") == "positive"
 
+
+
+def test_addresses_that_can_only_bounce_are_never_used():
+    from leadgen.outreach.leads import usable_email
+    for bad in ("someone2023@gamil.com", "www.shopname@gmail.com", "abcd253@gmail.com", "name@yourdomain.com",
+                "test@shop.in", "user1@gmail.com", "info@example.com"):
+        assert not usable_email(bad), bad
+    for good in ("info@shop.in", "hello@leafcafe.in", "users@shop.in", "emailme@shop.in", "owner123@gmail.com"):
+        assert usable_email(good), good

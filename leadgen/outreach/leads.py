@@ -76,9 +76,24 @@ def email_domain(email: str) -> str:
     return email.rsplit("@", 1)[-1].lower() if "@" in email else ""
 
 
+# Addresses that can only bounce: misspelt mail domains, placeholders, a website pasted into the address
+# (all seen among the first weeks' bounces).
+TYPO_DOMAINS = {"gamil.com", "gmial.com", "gmai.com", "gmal.com", "gnail.com", "gmaill.com", "gmail.co", "gmail.con",
+                "gmail.cm", "gmail.in", "gmail.co.in", "gmali.com", "gmil.com", "yaho.com", "yahooo.com", "yahoo.con",
+                "yahoo.co", "yhoo.com", "hotmial.com", "hotmai.com", "hotmal.com", "outlok.com", "outloo.com",
+                "rediffmail.co", "redifmail.com", "rediffmai.com"}
+PLACEHOLDER_DOMAINS = {"example.com", "domain.com", "yourdomain.com", "email.com", "website.com", "mail.com.com",
+                       "test.com", "xyz.com", "abc.com", "sentry.io", "wixpress.com"}
+PLACEHOLDER_LOCAL = re.compile(r"^(www\.|https?)|^(abc|abcd|test|xyz|asdf|qwerty|name|yourname|your\.?name|email|user"
+                               r"|username|someone|sample|demo)\d*$", re.I)
+
+
 def usable_email(email: str) -> bool:
     email = (email or "").strip()
-    return bool(EMAIL_RE.match(email)) and not NO_REPLY_RE.match(email.split("@")[0])
+    if not EMAIL_RE.match(email) or NO_REPLY_RE.match(email.split("@")[0]):
+        return False
+    local, domain = email.lower().rsplit("@", 1)
+    return domain not in TYPO_DOMAINS and domain not in PLACEHOLDER_DOMAINS and not PLACEHOLDER_LOCAL.search(local)
 
 
 def _lines(cell) -> list[str]:

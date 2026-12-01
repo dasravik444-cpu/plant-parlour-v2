@@ -764,7 +764,9 @@ class Outreach:
                 self.store.set("bounce_reset_week", until.timestamp())
         self._flag_day(flag)
         self.notes.append(f"SENDING PAUSED until {until.strftime('%Y-%m-%d %H:%M')}: {reason}")
-        self.code = max(self.code, 2)
+        if flag in ("limit", "blocked"):
+            self.code = max(self.code, 2)    # Gmail refused: a real problem. A bounce pause is the brake working
+                                             # (its own e-mail tells the owner), not a fault of the robot.
         nxt = {"bounces_day": "the same limit", "bounces": "a lower limit", "limit": "a lower limit",
                "blocked": "half the limit"}.get(flag, "a lower limit")
         self._queue_owner_alert(

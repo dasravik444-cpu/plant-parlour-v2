@@ -698,3 +698,42 @@ def test_pp_attach_copies_the_newest_pdfs_from_downloads(tmp_path, monkeypatch, 
     assert tablet.attach_from_downloads(p) == 0
     assert "2 of 2 PDFs" in tablet.attachments_line(p)
     assert tablet.job_env(p, {})["PP_ATTACH_DIR"] == str(p["attach"])
+
+
+def test_dns_follows_the_network(tmp_path, monkeypatch):
+    conf = tmp_path / "resolv.conf"
+    conf.write_text("nameserver 8.8.8.8\n")
+    assert tablet.fix_dns(path=conf, reach=lambda h, p: True) == "skipped"          # only inside the tablet's Ubuntu
+    monkeypatch.setenv("PP_FIX_DNS", "1")
+    assert tablet.fix_dns(path=conf, reach=lambda h, p: ":" in h) == "set"           # an IPv6-only network (Jio)
+    assert conf.read_text() == tablet.DNS_V6
+    assert tablet.fix_dns(path=conf, reach=lambda h, p: ":" not in h) == "set"       # back on IPv4 Wi-Fi
+    assert conf.read_text() == tablet.DNS_V4
+    assert tablet.fix_dns(path=conf, reach=lambda h, p: ":" not in h) == "ok"
+    assert tablet.fix_dns(path=conf, reach=lambda h, p: False) == "offline" and conf.read_text() == tablet.DNS_V4
+
+
+def test_healthcheck_alarm_is_saved_pinged_every_ten_minutes_and_shown(tmp_path, monkeypatch, capsys):
+    p = tablet.paths(tmp_path)
+    monkeypatch.setattr(tablet, "git_head_short", lambda: "abc1234")
+    import urllib.request
+    pings = []
+
+    class R:
+        def read(self, n):
+            return b"OK"
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout=None: pings.append(url) or R())
+    assert tablet.set_healthcheck(p, "not a url") == 1
+    assert tablet.set_healthcheck(p, "https://hc-ping.com/abc-123") == 0 and pings == ["https://hc-ping.com/abc-123"]
+    assert "Alarm when the tablet goes silent: ON" in tablet.status_text(p, now_ts=ist(2026, 12, 1, 9, 0).timestamp())
+    clock = [1000.0]
+    t = Tablet(p, python="py", runner=FakeRunner(), now_fn=lambda: clock[0])
+    import threading
+    monkeypatch.setattr(threading, "Thread", lambda target, daemon=None: type("T", (), {"start": lambda self: target()})())
+    t.heartbeat()
+    clock[0] += 300
+    t.heartbeat()                                     # 5 minutes later: no second ping yet
+    clock[0] += 301
+    t.heartbeat()
+    assert len(pings) == 3
+    assert tablet.set_healthcheck(p, "off") == 0 and "HEALTHCHECK_URL" not in tablet.read_settings(p["settings"])
