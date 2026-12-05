@@ -43,5 +43,6 @@ def cfg():
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
     for k in ("PP_SHEET_ID", "GOOGLE_SERVICE_ACCOUNT_JSON", "GOOGLE_SERVICE_ACCOUNT_FILE", "GOOGLE_APPLICATION_CREDENTIALS",
-              "GOOGLE_PLACES_API_KEY", "BRAVE_API_KEY", "GITHUB_STEP_SUMMARY"):
+              "GOOGLE_PLACES_API_KEY", "BRAVE_API_KEY", "GITHUB_STEP_SUMMARY",
+              "PP_FIX_DNS"):      # set for every program on the tablet; tests switch it on themselves
         monkeypatch.delenv(k, raising=False)

@@ -641,7 +641,7 @@ def test_a_test_that_fails_by_chance_or_already_failed_before_does_not_block_an_
     flaky, old_broken, real_bug = "tests.test_a::test_flaky", "tests.test_b::test_env", "tests.test_c::test_bug"
     monkeypatch.setattr(tablet, "run_checks", lambda python, log, runner=None: (True, {flaky, old_broken}))
     monkeypatch.setattr(tablet, "run_tests", lambda python, names, cwd, details=None: set(names) - {flaky})
-    monkeypatch.setattr(tablet, "tests_on_version", lambda python, commit, names: {old_broken} & set(names))
+    monkeypatch.setattr(tablet, "tests_on_version", lambda python, commit, names, log=None: {old_broken} & set(names))
     v2 = commit("v2", {"app.txt": "v2\n"})
     assert tablet.update(p, python="py", log=quiet) == RESTART       # flaky passed on retry; env one failed before too
     assert _git(clone, "rev-parse", "HEAD") == v2

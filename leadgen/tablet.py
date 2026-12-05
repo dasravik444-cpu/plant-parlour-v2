@@ -821,14 +821,20 @@ def run_tests(python: str, names: set[str], cwd: Path, details: dict | None = No
     return failing
 
 
-def tests_on_version(python: str, commit: str, names: set[str]) -> set[str]:
+def tests_on_version(python: str, commit: str, names: set[str], log=None) -> set[str]:
     """Which of these tests fail on another version (a temporary copy of it, the installed code untouched)."""
     with tempfile.TemporaryDirectory() as td:
         wt = Path(td) / "old"
         try:
             subprocess.run(["git", "-C", str(REPO), "worktree", "add", "--detach", "--force", str(wt), commit],
                            capture_output=True, text=True, check=True, timeout=300)
-        except (subprocess.SubprocessError, OSError):
+        except subprocess.CalledProcessError as exc:
+            if log:
+                log(f"  (could not compare with the current version: {(exc.stderr or exc.stdout or '').strip()[:200]})")
+            return set()
+        except (subprocess.SubprocessError, OSError) as exc:
+            if log:
+                log(f"  (could not compare with the current version: {exc})")
             return set()
         try:
             return run_tests(python, names, wt)
@@ -950,7 +956,7 @@ def update(p: dict[str, Path], *, python: str | None = None, log=print, discard_
         failures -= first_try - new_fail          # failed by chance: not remembered as failing
     if ok and new_fail:
         # ...and a test that fails on the version running now too was not broken by this update.
-        before = tests_on_version(python, old, new_fail)
+        before = tests_on_version(python, old, new_fail, log)
         if before & new_fail:
             log(f"  {len(before & new_fail)} of them fail on the current version too, so not because of this update: "
                 + ", ".join(sorted(before & new_fail)[:5]))
