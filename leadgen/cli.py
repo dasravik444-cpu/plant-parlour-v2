@@ -98,6 +98,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    from .netfix import install as dns_fallback
+
+    dns_fallback()            # tablet only (PP_FIX_DNS=1): name lookups that fail are retried over HTTPS
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv and argv[0] == "tablet":
         # Running on the Android tablet (scheduler, updates, setup) - see leadgen/tablet.py.
