@@ -141,6 +141,13 @@ The number of WhatsApp messages a day is set in `[outreach.whatsapp]`: `start_pe
 `step_every_days` and `max_per_day` (20, +10 every 3 sending days, up to 50). You can raise `max_per_day`
 (up to 200), but cold messages from one number above about 50 a day are what gets numbers restricted.
 
+## A second chance for leads that never answered
+
+21 days after a business's last e-mail (first e-mail and follow-up, no answer at all), it gets **one** more e-mail:
+a fresh one, not a reply in the old thread, with the rates and the photo brochure attached. Never to anyone who
+replied, said no, bounced or is on Do Not Contact, and never a third time. While new leads are waiting, these take at
+most 30% of each run (`recontact_after_days`, `recontact_share` in `[outreach.email]`; 0 days = off).
+
 ## Safety switches
 
 | If | The system |

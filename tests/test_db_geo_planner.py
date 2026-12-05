@@ -66,11 +66,17 @@ def test_planner_offline_schedule_and_mismatch(tmp_path):
     assert pl.scheduled_part("2026-10-08")["id"] == 3
     assert pl.scheduled_part("2026-10-09") is None
     assert pl.ensure_plan()["search_tasks"] == s["search_tasks"]          # idempotent
-    cfg2 = make_config(campaign={"start_date": "2026-10-06"}, area={"radius_km": 4})
+    cfg2 = make_config(campaign={"start_date": "2026-10-06"}, area={"radius_km": 2})      # a smaller area: ask first
     with pytest.raises(PlanMismatch):
         Planner(cfg2, db, None).ensure_plan()
     s3 = Planner(cfg2, db, None).ensure_plan(force=True)
     assert s3["plan_version"] == 2
+    # a bigger area (the old one finished): planned by itself, found leads kept
+    db.conn.execute("INSERT INTO meta(key,value) VALUES('probe','kept') ON CONFLICT(key) DO UPDATE SET value='kept'")
+    cfg4 = make_config(campaign={"start_date": "2026-10-06"}, area={"radius_km": 5})
+    s4 = Planner(cfg4, db, None).ensure_plan()
+    assert s4["plan_version"] == 3 and s4["cells"] > s3["cells"] and db.get_meta("probe") == "kept"
+    assert Planner(cfg4, db, None).ensure_plan()["plan_version"] == 3                     # once only
     # secondary queries reference their primary
     t = db.one("SELECT payload FROM tasks WHERE kind='search' AND payload LIKE '%coffee shop%'")
     assert '"primary":false' in t["payload"]

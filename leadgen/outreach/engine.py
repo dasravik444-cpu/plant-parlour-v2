@@ -21,7 +21,7 @@ from . import templates as T
 from .classify import snippet
 from .inbox import GmailInbox
 from .leads import (FREE_MAIL, STATUS_BOUNCED, STATUS_DONE, STATUS_EMAILED, STATUS_FOLLOWUP, STATUS_INTERESTED,
-                    STATUS_OPTED_OUT, STATUS_REPLIED, Lead, email_domain, read_leads)
+                    STATUS_OPTED_OUT, STATUS_RECONTACTED, STATUS_REPLIED, Lead, email_domain, read_leads)
 from .mailer import GmailSender, build_message
 from .sheet import OutreachSheet
 from .whatsapp import REASONS, ads_library_link, result_code, wa_link
@@ -105,7 +105,7 @@ class Outreach:
         self.files = self._load_attachments()
         self.notes: list[str] = []
         self.code = 0
-        self.stats = {"new": 0, "followups": 0, "bounces": 0, "positive": 0, "negative": 0, "other": 0,
+        self.stats = {"new": 0, "followups": 0, "recontacts": 0, "bounces": 0, "positive": 0, "negative": 0, "other": 0,
                       "wa_queued": 0, "wa_done": 0, "planned": 0}
         self.status_updates: dict[str, str] = {}
         self.new_replies: list[dict] = []
@@ -228,7 +228,8 @@ class Outreach:
 
     def _did_something(self) -> bool:
         s = self.stats
-        return any(s[k] for k in ("new", "followups", "bounces", "positive", "negative", "other", "wa_queued", "planned"))
+        return any(s[k] for k in ("new", "followups", "recontacts", "bounces", "positive", "negative", "other", "wa_queued",
+                                  "planned"))
 
     # ------------------------------------------------------------------ owner input from the sheet
     def _sync_dnc(self, sheet: OutreachSheet) -> None:
@@ -565,7 +566,10 @@ class Outreach:
                 self.store.conn.execute("UPDATE threads SET stage='opted_out', next_due=NULL, updated_at=? WHERE email=?", (now, t["email"]))
                 continue
             out.append({"kind": "followup", "step": t["step"] + 1, "email": t["email"], "lead": lead or self._stub(t), "thread": t})
-        # 2. new conversations, best leads first
+        # 2. one later e-mail to businesses that never answered (kept to a share of the run while new leads wait)
+        recontacts = self._recontacts(blocked) if len(out) < n else []
+        reserve = min(len(recontacts), math.ceil((n - len(out)) * float(e.get("recontact_share", 0.3)))) if recontacts else 0
+        # 3. new conversations, best leads first
         used_emails = {r["email"] for r in self.store.q("SELECT email FROM threads")}
         used_leads = {r["lead_key"] for r in self.store.q("SELECT DISTINCT lead_key FROM threads")}
         used_domains = {r["domain"] for r in self.store.q("SELECT DISTINCT domain FROM threads WHERE domain IS NOT NULL")}
@@ -573,8 +577,9 @@ class Outreach:
         for k in used_leads:
             if k in self.by_key:
                 used_business |= self._business_keys(self.by_key[k])
+        new_limit = n - reserve
         for lead in sorted(self.leads, key=self._score):
-            if len(out) >= n:
+            if len(out) >= new_limit:
                 break
             if self._business_keys(lead) & used_business:
                 continue            # the same business listed twice: one conversation only
@@ -603,6 +608,27 @@ class Outreach:
                 if dom not in FREE_MAIL:
                     used_domains.add(dom)
                 break
+        for item in recontacts:                 # the reserved share, and any room the new leads left
+            if len(out) >= n:
+                break
+            out.append(item)
+        return out
+
+    def _recontacts(self, blocked) -> list[dict]:
+        """Businesses whose e-mails all went out without any answer, long enough ago: one more e-mail each."""
+        days = int(self.o["email"].get("recontact_after_days", 0) or 0)
+        if not days:
+            return []
+        out = []
+        for t in self.store.q("SELECT * FROM threads WHERE stage IN ('completed','no_reply') AND recontacted_at IS NULL "
+                              "AND last_sent IS NOT NULL AND last_sent <= ? ORDER BY last_sent", (self.now() - days * 86400,)):
+            lead = self.by_key.get(t["lead_key"])
+            if lead is None or not lead.system_managed or lead.status.strip().lower() in (
+                    STATUS_OPTED_OUT.lower(), STATUS_BOUNCED.lower(), STATUS_INTERESTED.lower(), STATUS_REPLIED.lower()):
+                continue
+            if blocked(t["email"], "@" + email_domain(t["email"]), *[p for p, _ in lead.phones], *lead.whatsapp):
+                continue
+            out.append({"kind": "recontact", "step": t["step"] + 1, "email": t["email"], "lead": lead, "thread": t})
         return out
 
     @staticmethod
@@ -636,6 +662,10 @@ class Outreach:
             body = T.render(e.get("first") or (T.FIRST_EMAIL_FILES if self.files else T.FIRST_EMAIL), ctx)
             return build_message(sender_name=s.get("name", ""), sender_addr=addr, to=item["email"], subject=subject, body=body,
                                  attachments=self.files)
+        if item["kind"] == "recontact":
+            subject = T.render(T.pick(T.RECONTACT_SUBJECTS, lead.key + ":again"), ctx)
+            return build_message(sender_name=s.get("name", ""), sender_addr=addr, to=item["email"], subject=subject,
+                                 body=T.render(T.RECONTACT_EMAIL, ctx), attachments=self.files)
         t = item["thread"]
         since = float(self.store.get("attachments_since", 0) or 0)
         had_files = bool(since) and (t["first_sent"] or 0) >= since     # the first e-mail carried the PDFs
@@ -729,6 +759,14 @@ class Outreach:
                     self.store.conn.execute("UPDATE threads SET stage='bounced', next_due=NULL, updated_at=? WHERE email=?", (now, addr))
                 self.stats["bounces"] += 1
                 self._set_status(lead, STATUS_BOUNCED)
+                return
+            if item["kind"] == "recontact":
+                t = item["thread"]
+                self.store.conn.execute("UPDATE threads SET step=?, msgids=?, last_sent=?, next_due=NULL, stage='completed', "
+                                        "recontacted_at=?, updated_at=? WHERE email=?",
+                                        (t["step"] + 1, jdump(self.store.msgids(t) + [msgid]), now, now, now, addr))
+                self.stats["recontacts"] += 1
+                self._set_status(lead, STATUS_RECONTACTED)
                 return
             if item["thread"] is None:
                 if self.files and not self.store.get("attachments_since"):
@@ -962,7 +1000,8 @@ class Outreach:
         done = self.store.scalar("SELECT COUNT(*) FROM wa WHERE result!=''", (), 0)
         return [local.date().isoformat(), local.strftime("%H:%M"), "live" if self.live else "dry-run",
                 getattr(self, "cap", ""), used, s["new"], s["followups"], s["positive"], s["negative"], s["other"],
-                s["bounces"], self.bounce_rate(), s["wa_queued"], done, "; ".join(self.notes)[:900]]
+                s["bounces"], self.bounce_rate(), s["wa_queued"], done,
+                "; ".join(([f"e-mailed again (no earlier answer): {s['recontacts']}"] if s["recontacts"] else []) + self.notes)[:900]]
 
     def _summary(self, status: str) -> dict:
         return {"status": status, "mode": "live" if self.live else "dry-run", **self.stats,

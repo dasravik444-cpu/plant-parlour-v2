@@ -989,3 +989,78 @@ def test_addresses_that_can_only_bounce_are_never_used():
         assert not usable_email(bad), bad
     for good in ("info@shop.in", "hello@leafcafe.in", "users@shop.in", "emailme@shop.in", "owner123@gmail.com"):
         assert usable_email(good), good
+
+
+def test_one_later_email_to_businesses_that_never_answered(tmp_path, monkeypatch):
+    folder = tmp_path / "attach"
+    folder.mkdir()
+    (folder / "rates.pdf").write_bytes(b"%PDF-1.7 rates")
+    monkeypatch.setenv("PP_ATTACH_DIR", str(folder))
+    leads = [lead(1, "Quiet Cafe", email="hi@quietcafe.in", priority="High"),
+             lead(2, "Replied Cafe", email="hi@repliedcafe.in", priority="High"),
+             lead(3, "Bounced Cafe", email="hi@bouncedcafe.in", priority="High")]
+    sess, client = sheet_with(leads)
+    smtp, imap, clock = SmtpWorld(), ImapWorld(), Clock(ts(2026, 11, 9, 18))
+    store = OutreachStore(str(tmp_path / "o.sqlite"))
+    cfg = cfg_with(start_per_day=10, follow_up_days=[4], recontact_after_days=21, attachments=["rates.pdf"])
+    runner(cfg, store, client, clock, smtp, imap).run()
+    first = {m["To"]: m for m in smtp.sent}
+    imap.add(mail("hi@repliedcafe.in", "me@gmail.com", "Re: x", "Call me next month", in_reply_to=first["hi@repliedcafe.in"]["Message-ID"]))
+    imap.add(mail("Mail Delivery Subsystem <mailer-daemon@googlemail.com>", "me@gmail.com", "Delivery Status Notification (Failure)",
+                  "Address not found: hi@bouncedcafe.in", extra={"X-Failed-Recipients": "hi@bouncedcafe.in"}))
+    clock.t = ts(2026, 11, 13, 18)                               # follow-up day
+    runner(cfg, store, client, clock, smtp, imap).run()
+    assert len(smtp.to("hi@quietcafe.in")) == 2
+    clock.t = ts(2026, 12, 3, 18)                                # 20 days after the follow-up: not yet
+    runner(cfg, store, client, clock, smtp, imap).run()
+    assert len(smtp.to("hi@quietcafe.in")) == 2
+    clock.t = ts(2026, 12, 5, 18)                                # 22 days: once more, fresh and with the PDF
+    code, s = runner(cfg, store, client, clock, smtp, imap).run()
+    again = smtp.to("hi@quietcafe.in")
+    assert len(again) == 3 and s["recontacts"] == 1
+    m = again[-1]
+    assert not m["Subject"].lower().startswith("re:") and not m["In-Reply-To"]
+    assert [a.get_filename() for a in m.iter_attachments()] == ["rates.pdf"]
+    assert "I wrote to you a few weeks ago" in m.get_body(("plain",)).get_content()
+    assert status_of(sess, "key1") == "Emailed again (no reply yet)"
+    assert len(smtp.to("hi@repliedcafe.in")) == 1 and len(smtp.to("hi@bouncedcafe.in")) == 1    # never again
+    clock.t = ts(2027, 1, 20, 18)                                # long after: still only once
+    runner(cfg, store, client, clock, smtp, imap).run()
+    assert len(smtp.to("hi@quietcafe.in")) == 3
+    # a reply to the later e-mail is understood like any other
+    imap.add(mail("hi@quietcafe.in", "me@gmail.com", "Re: " + m["Subject"], "Yes, send more photos", in_reply_to=m["Message-ID"]))
+    clock.t = ts(2027, 1, 21, 11)
+    code, s = runner(cfg, store, client, clock, smtp, imap).run()
+    assert s["positive"] == 1 and status_of(sess, "key1") == "Interested - call now"
+
+
+def test_later_emails_take_only_their_share_while_new_leads_wait(tmp_path):
+    old = [lead(i, f"Old Shop {i}", email=f"hi@oldshop{i}.in", priority="High") for i in range(1, 11)]
+    new = [lead(i, f"New Shop {i}", email=f"hi@newshop{i}.in") for i in range(11, 31)]
+    sess, client = sheet_with(old + new)
+    store = OutreachStore(str(tmp_path / "o.sqlite"))
+    for i, l in enumerate(old):                                  # ten finished conversations, long ago
+        store.conn.execute("INSERT INTO threads(email,lead_key,lead_id,business,domain,stage,step,subject,msgids,first_sent,"
+                           "last_sent,updated_at) VALUES(?,?,?,?,?,'completed',2,'plants','[]',?,?,?)",
+                           (l["Emails"], l["Key"], l["Lead ID"], l["Business Name"], l["Emails"].split("@")[1],
+                            ts(2026, 10, 1, 12), ts(2026, 10, 5, 12), ts(2026, 10, 5, 12)))
+    smtp, clock = SmtpWorld(), Clock(ts(2026, 12, 5, 18, 15))
+    cfg = cfg_with(start_per_day=10, max_per_run=10, recontact_after_days=21, recontact_share=0.3,
+                   min_gap_seconds=20, max_gap_seconds=21, window_end="18:59")
+    code, s = runner(cfg, store, client, clock, smtp).run()
+    assert s["recontacts"] == 3 and s["new"] == 7                # 30% of the run for the old ones
+
+
+def test_the_outreach_memory_gets_the_new_column_without_losing_anything(tmp_path):
+    import sqlite3
+    path = str(tmp_path / "o.sqlite")
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE threads (email TEXT PRIMARY KEY, lead_key TEXT NOT NULL, lead_id TEXT, business TEXT, domain TEXT, "
+                "stage TEXT NOT NULL, step INTEGER NOT NULL DEFAULT 0, subject TEXT, msgids TEXT NOT NULL DEFAULT '[]', "
+                "first_sent REAL, last_sent REAL, next_due REAL, reply_kind TEXT, reply_at REAL, reply_snippet TEXT, "
+                "updated_at REAL NOT NULL)")
+    con.execute("INSERT INTO threads(email,lead_key,stage,updated_at) VALUES('a@b.in','k','completed',1)")
+    con.commit()
+    con.close()
+    st = OutreachStore(path)
+    assert st.one("SELECT email, recontacted_at FROM threads")["email"] == "a@b.in"

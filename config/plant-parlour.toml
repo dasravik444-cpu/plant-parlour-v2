@@ -17,7 +17,7 @@ name = "Kolkata"
 aliases = ["Calcutta"]        # other names of the city (a profile mentioning them counts as local)
 local_landline_prefixes = ["+913"]   # West Bengal landlines; others (e.g. +91 11 Delhi) are flagged as booking-platform lines
 center = [22.5726, 88.3639]   # latitude, longitude
-radius_km = 100
+radius_km = 150               # widened from 100 km on 6 Dec 2026 (the 100 km circle was finished on 24 Nov)
 
 [plan]
 days = 30                # split the circle into 30 daily parts ("auto" = estimate from data)
@@ -149,6 +149,11 @@ pause_day_bounce_rate = 0.10  # ...and they are at least this share of the e-mai
 # PDFs attached to every first e-mail (follow-ups refer to them). The tablet keeps them in
 # ~/.plant-parlour/attachments: download them from the chat, then `pp attach`. [] = no attachments.
 attachments = ["Plant-Parlour-brochure.pdf", "Plant-Parlour-our-plants.pdf"]
+# One more e-mail (fresh, with the PDFs) to businesses that never answered, this many days after their last
+# e-mail; never to anyone who replied, said no or bounced. It uses at most recontact_share of each run while new
+# leads are waiting. 0 = off.
+recontact_after_days = 21
+recontact_share = 0.3
 
 [outreach.whatsapp]
 # New numbers per day in the "WhatsApp Queue" tab (you send each with one tap). Warm-up like e-mail:
@@ -277,23 +282,43 @@ queries = ["corporate office", "company office"]
 min_density = 3
 match = ["office", "corporate", "headquarters", "head office", "software", "technologies", "consultancy", "consultants", "solutions", "enterprise", "limited", "pvt", "llp"]
 osm = ['["office"]']
-overture = ["corporate_or_business_office", "corporate_office", "advertising_agency", "software_company", "it_service"]
+overture = ["corporate_or_business_office", "corporate_office", "advertising_agency", "software_company", "it_service",
+            "information_technology_company", "software_development", "it_service_and_computer_repair",
+            "industrial_company", "pharmaceutical_company", "telecommunications_company", "travel_company", "auto_company",
+            "b2b_office_and_professional_service", "b2b_business_management_service", "b2b_advertising_and_marketing_service",
+            "professional_service", "business_consulting", "marketing_agency", "internet_marketing_service",
+            "accountant", "attorney_or_law_firm", "insurance_agency", "engineering_service"]
+# (offices widened on 6 Dec 2026: companies, agencies, consultants, law and accounts firms - every office floor
+#  can use plants. Banks and government offices are left out: they buy centrally or by tender.)
 
 [[categories]]
 key = "real_estate"
 label = "Real estate / Builder"
-enabled = false   # set to true to include builders and property offices (model flats, lobbies)
+enabled = true    # builders, property managers, buildings for rent (model flats, lobbies, common areas)
 queries = ["real estate developer", "property dealer"]
 min_density = 3
 match = ["real estate", "realtor", "realty", "builder", "developer", "construction", "property", "infrastructure", "estates", "projects", "housing", "group"]
 osm = ['["office"="estate_agent"]']
-overture = ["real_estate_agent", "real_estate_developer", "property_management", "real_estate_service", "construction_company"]
+overture = ["real_estate_agent", "real_estate_developer", "property_management", "real_estate_service", "construction_company",
+            "commercial_real_estate", "home_developer", "apartment_agent"]
+
+[[categories]]
+key = "mall"
+label = "Mall / Commercial building"
+queries = ["shopping mall", "commercial complex"]
+min_density = 3
+match = ["mall", "shopping centre", "shopping center", "plaza", "commercial complex", "business park", "tech park", "it park"]
+osm = ['["shop"="mall"]']
+overture = ["shopping_mall", "shopping_center", "business_park"]
 
 [[categories]]
 key = "education"
 label = "School / College"
-enabled = false   # set to true to include schools and colleges
+enabled = true    # schools, colleges, universities and coaching institutes (campuses, receptions, hostels)
 queries = ["college", "school"]
 match = ["school", "college", "university", "institute", "academy"]
 osm = ['["amenity"="school"]', '["amenity"="college"]', '["amenity"="university"]']
-overture = ["school", "college_university", "university", "primary_school", "high_school", "preschool", "place_of_learning"]
+overture = ["school", "college_university", "university", "primary_school", "high_school", "preschool", "place_of_learning",
+            "private_school", "public_school", "elementary_school", "middle_school", "business_school", "engineering_school",
+            "medical_school", "nursing_school", "test_preparation", "computer_coaching", "vocational_and_technical_school",
+            "language_school", "educational_research_institute"]

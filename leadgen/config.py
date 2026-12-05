@@ -65,7 +65,10 @@ DEFAULTS: dict = {
                   "subjects": [], "first": "", "follow_ups": [],
                   # PDFs sent with every first e-mail (file names in the folder PP_ATTACH_DIR; on the tablet
                   # ~/.plant-parlour/attachments, filled with `pp attach`). Follow-ups refer to them, without files.
-                  "attachments": [], "max_attachment_mb": 8},
+                  "attachments": [], "max_attachment_mb": 8,
+                  # One later e-mail to businesses that never answered, this many days after their last e-mail
+                  # (0 = never), using at most this share of a run when new leads are also waiting.
+                  "recontact_after_days": 0, "recontact_share": 0.3},
         "whatsapp": {"enabled": True, "start_per_day": 20, "step": 10, "step_every_days": 3, "max_per_day": 50,
                      "include_mobiles": True, "message": "", "opted_in_message": ""},
         "boost_categories": ["event_planner", "banquet_venue", "nursery_florist", "interior_designer", "landscaper", "hotel"],
@@ -190,6 +193,12 @@ def _outreach_errors(o: dict) -> list[str]:
     int_in("max_bounces_per_day", 1, 50)
     int_in("pause_min_sends", 1, 1000)
     int_in("max_attachment_mb", 1, 20)
+    int_in("recontact_after_days", 0, 365)
+    try:
+        if not 0 <= float(e.get("recontact_share", 0.3)) <= 1:
+            errors.append("outreach.email.recontact_share must be between 0 and 1")
+    except (TypeError, ValueError):
+        errors.append("outreach.email.recontact_share must be a number between 0 and 1")
     att = e.get("attachments")
     if not (isinstance(att, list) and all(isinstance(x, str) and x.strip() and "/" not in x for x in att)):
         errors.append('outreach.email.attachments must be a list of file names, e.g. ["rates.pdf"]')

@@ -70,6 +70,12 @@ class Planner:
                 old = jload(stored, {}) or {}
                 new = self.cfg.plan_fingerprint()
                 same_geo = {k: v for k, v in old.items() if k != "queries"} == {k: v for k, v in jload(fp, {}).items() if k != "queries"}
+                if old and self._only_widened(old, new):
+                    # The circle was made bigger (the old one is finished): plan the bigger circle. Leads found so far
+                    # stay; searches in the old area find them again and are not counted twice.
+                    log.info("planner: the area was widened from %s to %s km - planning the bigger area (leads are kept)",
+                             old.get("radius_km"), new.get("radius_km"))
+                    return self.build(fp)
                 if not (old and same_geo):
                     raise PlanMismatch("The area or plan settings in the config changed since the plan was made. "
                                        "Run `python -m leadgen plan --force` to re-plan (found leads are kept).")
@@ -84,6 +90,13 @@ class Planner:
                 return s if s else before
             return self.summary()
         return self.build(fp)
+
+    @staticmethod
+    def _only_widened(old: dict, new: dict) -> bool:
+        """Only the radius changed (and grew) - besides categories, which a new plan includes anyway."""
+        skip = ("radius_km", "queries")
+        return (float(new.get("radius_km", 0)) > float(old.get("radius_km", 0))
+                and {k: v for k, v in old.items() if k not in skip} == {k: v for k, v in new.items() if k not in skip})
 
     def _update_categories(self, old_q: list, new_q: list) -> None:
         """Categories or their search words changed: add the new searches to every square and drop the

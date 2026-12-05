@@ -25,8 +25,9 @@ STATUS_INTERESTED = "Interested - call now"
 STATUS_OPTED_OUT = "Not interested (opted out)"
 STATUS_BOUNCED = "Email bounced"
 STATUS_DONE = "Emailed - no reply"
+STATUS_RECONTACTED = "Emailed again (no reply yet)"
 SYSTEM_STATUSES = {"", "new", STATUS_EMAILED.lower(), STATUS_REPLIED.lower(), STATUS_INTERESTED.lower(),
-                   STATUS_OPTED_OUT.lower(), STATUS_BOUNCED.lower(), STATUS_DONE.lower()} | \
+                   STATUS_OPTED_OUT.lower(), STATUS_BOUNCED.lower(), STATUS_DONE.lower(), STATUS_RECONTACTED.lower()} | \
                   {STATUS_FOLLOWUP.format(n=n).lower() for n in range(1, 6)}
 
 

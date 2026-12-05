@@ -61,6 +61,21 @@ Just bringing this back to the top of your inbox. Our rates and photos of our pl
 (Reply "no" and I won't follow up again.)""",
 ]
 
+# The one later e-mail to a business that never answered (a fresh e-mail, not a reply in the old thread).
+RECONTACT_SUBJECTS = ["{business} - our plants, rates and real photos", "plants for {business} this season"]
+RECONTACT_EMAIL = """{greeting}
+
+I wrote to you a few weeks ago about plants for {business}. In case it got buried, I've attached our rates and real photos of the plants we supply - flowering, ornamental and indoor plants, delivered and looked after by us at wholesale prices.
+
+If you'd like a few ideas for {business}, just reply here or WhatsApp me on {sender_phone}.
+
+Thanks,
+{sender_name}
+{sender_business}, {sender_city}
+{sender_phone}
+
+If you'd rather not hear from me, reply "no" and I won't write again."""
+
 FOLLOW_UPS = [
     """{greeting}
 
@@ -103,6 +118,7 @@ HOOKS = {
     "office": "Plants in reception and workspaces make an office feel fresher, and we can take care of the regular upkeep.",
     "real_estate": "Model flats and lobbies look far more inviting with plants, and we can supply and maintain them.",
     "education": "Green campuses and classrooms feel calmer, and we can supply and maintain plants across the campus.",
+    "mall": "Greenery in atriums, entrances and food courts makes shoppers stay longer, and we can look after the upkeep.",
     "default": "Plants are one of the simplest ways to make a space feel fresher and more welcoming.",
 }
 
@@ -111,7 +127,8 @@ AUDIENCE = {
     "event_planner": "event planners and decorators", "interior_designer": "interior designers and architects",
     "landscaper": "landscapers", "hotel": "hotels", "coworking": "coworking spaces", "nursery_florist": "nurseries and florists",
     "salon_spa": "salons and spas", "gym": "gyms", "clinic": "clinics", "office": "offices",
-    "real_estate": "builders and property developers", "education": "schools and colleges", "default": "local businesses",
+    "real_estate": "builders and property developers", "education": "schools and colleges",
+    "mall": "malls and commercial buildings", "default": "local businesses",
 }
 
 PLACEHOLDERS = {"greeting", "business", "first_name", "first_name_or_team", "audience", "place", "hook", "usp", "intro",
