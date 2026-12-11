@@ -92,6 +92,8 @@ def test_settings_round_trip_private_and_env(tmp_path):
     assert env["OUTREACH_LIVE"] == "true" and env["PP_DB"] == str(p["db"])
     assert "SECRET_FROM_SHELL" not in env
     assert tablet.job_env(p, {"OUTREACH_LIVE": "false"}, base_env={})["OUTREACH_LIVE"] == ""
+    assert tablet.job_env(p, {}, base_env={"PP_FIX_DNS": "1"})["PP_FIX_DNS"] == "1"    # jobs keep the DNS fallback
+    assert "PP_FIX_DNS" not in tablet.job_env(p, {}, base_env={})
 
 
 def test_sheet_id_and_app_password_checks():

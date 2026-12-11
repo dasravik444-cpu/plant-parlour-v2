@@ -181,7 +181,11 @@ def job_env(p: dict[str, Path], settings: dict[str, str], base_env: dict | None 
     src = os.environ if base_env is None else base_env
     env = {k: v for k, v in src.items() if k in ("PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "SSL_CERT_FILE",
                                                   "REQUESTS_CA_BUNDLE", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
-                                                  "https_proxy", "http_proxy", "no_proxy")}
+                                                  "https_proxy", "http_proxy", "no_proxy",
+                                                  # the tablet's DNS-over-HTTPS fallback (leadgen/netfix.py): without it
+                                                  # every job's name lookups fail on a flaky network, though the
+                                                  # scheduler itself (which sends the alerts) still gets through
+                                                  "PP_FIX_DNS")}
     env.update({"PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1", "PP_DB": str(p["db"]), "PP_OUTREACH_DB": str(p["outreach_db"]),
                 "PP_HOME": str(p["home"])})
     for k in PASSED_TO_JOBS:
