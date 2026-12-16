@@ -1064,3 +1064,25 @@ def test_the_outreach_memory_gets_the_new_column_without_losing_anything(tmp_pat
     con.close()
     st = OutreachStore(path)
     assert st.one("SELECT email, recontacted_at FROM threads")["email"] == "a@b.in"
+
+
+def test_the_laptops_ai_adds_a_suggested_answer_to_the_owners_alert(tmp_path, monkeypatch):
+    from leadgen.outreach import localai
+
+    asked = []
+    monkeypatch.setattr(localai, "enabled", lambda: True)
+    monkeypatch.setattr(localai, "reply_help", lambda **kw: asked.append(kw) or
+                        {"reads_as": "interested", "summary": "Wants the price list.", "suggested": "Hi Asha, gladly.\n\nRavi"})
+    sess, client = sheet_with(LEADS[:1])
+    smtp, imap, clock = SmtpWorld(), ImapWorld(), Clock(ts(2026, 10, 14, 18))
+    store = OutreachStore(str(tmp_path / "o.sqlite"))
+    runner(cfg_with(), store, client, clock, smtp, imap).run()
+    first = smtp.sent[0]
+    imap.add(mail("Asha <hello@leafcafe.in>", "me@gmail.com", "Re: " + first["Subject"],
+                  "Yes please send the price list.", in_reply_to=first["Message-ID"]))
+    clock.t = ts(2026, 10, 15, 11)
+    code, s = runner(cfg_with(), store, client, clock, smtp, imap).run()
+    assert s["positive"] == 1 and status_of(sess, "key1") == "Interested - call now"   # the robot's decision stands
+    text = smtp.to("owner@example.com")[0].get_content()
+    assert "The laptop's AI reads this as: interested - Wants the price list." in text and "Hi Asha, gladly." in text
+    assert asked[0]["their_text"].startswith("Yes please") and "price" in asked[0]["rules"]

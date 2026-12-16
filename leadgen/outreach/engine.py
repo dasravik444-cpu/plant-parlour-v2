@@ -18,6 +18,7 @@ from ..enrich.phones import display_phone, parse_phone
 from ..sheets import SheetsClient, SheetsError
 from ..util import fmt_local, get_logger, jdump, local_now
 from . import templates as T
+from . import localai
 from .classify import snippet
 from .inbox import GmailInbox
 from .leads import (FREE_MAIL, STATUS_BOUNCED, STATUS_DONE, STATUS_EMAILED, STATUS_FOLLOWUP, STATUS_INTERESTED,
@@ -30,6 +31,10 @@ log = get_logger("outreach")
 DAY_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 PRIORITY_RANK = {"high": 0, "medium": 1, "low": 2}
 REPLY_LABEL = {"positive": "Interested", "negative": "Not interested", "other": "Replied"}
+# The laptop's AI (localai.py): what we sell and what a suggested reply must never say.
+AI_OFFER = 'plants for their premises from Plant Parlour, a wholesale plant supplier in Kolkata: plant supply, styling and upkeep'
+AI_RULES = 'Never quote a price: the owner sends the price list and the plant photos.'
+
 NEXT_STEP = {"positive": "Call them now (then send the price list on WhatsApp)",
              "negative": "Removed - they will not be contacted again",
              "other": "Read the reply and answer it yourself"}
@@ -946,6 +951,20 @@ class Outreach:
             self.store.conn.execute("UPDATE suppression SET in_sheet=1 WHERE in_sheet=0")
         sheet.set_lead_statuses(self.status_updates)
 
+    def _ai_help(self, r) -> str:
+        """The laptop's AI (localai.py, off on the tablet): how a person's reply reads and a reply the owner could
+        send, added under it in the alert e-mail. It never changes what the robot decided; "" when it is off."""
+        if r.get("kind") not in ("positive", "other") or not localai.enabled():
+            return ""
+        s = self.o.get("sender") or {}
+        try:
+            h = localai.reply_help(business=str(r.get("business") or ""), their_text=str(r.get("text") or ""),
+                                   our_business=str(s.get("business") or ""), sender_name=str(s.get("name") or ""),
+                                   offer=AI_OFFER, rules=AI_RULES)
+        except Exception:  # noqa: BLE001 - the AI must never stop an e-mail run
+            return ""
+        return ("\n" + localai.describe(h)) if h else ""
+
     def _notify_owner(self) -> None:
         hot = [r for r in self.new_replies if r["kind"] in ("positive", "other")]
         if not (hot and self.live and self.sender):
@@ -957,7 +976,8 @@ class Outreach:
             lead = r["lead"]
             nums = (lead.whatsapp + lead.mobiles() + [p for p, _ in lead.phones]) if lead else []
             lines.append(f"- {r['business']} ({r['email']}) - {REPLY_LABEL.get(r['kind'])}\n  Phone: "
-                         f"{display_phone(nums[0]) if nums else 'not listed'}\n  They wrote: {snippet(r['text'], 400)}")
+                         f"{display_phone(nums[0]) if nums else 'not listed'}\n  They wrote: {snippet(r['text'], 400)}"
+                         + self._ai_help(r))
         body = ("New replies from your leads. Best next step: call them today.\n\n" + "\n\n".join(lines)
                 + "\n\nAll replies are in the Replies tab of the Google Sheet.")
         subject = f"{len(hot)} new {'reply' if len(hot) == 1 else 'replies'} from leads - call them"

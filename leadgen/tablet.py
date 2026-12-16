@@ -62,6 +62,15 @@ PASSED_TO_JOBS = ("PP_SHEET_ID", "OUTREACH_GMAIL_ADDRESS", "OUTREACH_GMAIL_APP_P
 
 
 # ------------------------------------------------------------------ places
+def on_laptop() -> bool:
+    """Plant Parlour runs on the laptop (laptop/install.sh in the worldreach repository sets ROBOT_HOST=laptop)."""
+    return os.environ.get("ROBOT_HOST", "").strip().lower() == "laptop"
+
+
+def device() -> str:
+    return "laptop" if on_laptop() else "tablet"
+
+
 def home() -> Path:
     return Path(os.environ.get("PP_HOME") or (Path.home() / ".plant-parlour"))
 
@@ -491,24 +500,29 @@ class Tablet:
         if key in self.status().get("alerts", {}):
             return
         tail = log_tail(self.log.path(), 40)
-        body = (f"The tablet's '{job.title}' job had a problem (exit code {code}, {js.get('fails_in_row')} time(s) in a row).\n"
-                f"It will try again at its next time. On the tablet, `pp status` and `pp logs` show more.\n\n"
+        body = (f"The {device()}'s '{job.title}' job had a problem (exit code {code}, {js.get('fails_in_row')} time(s) in a row).\n"
+                f"It will try again at its next time. On the {device()}, `pp status` and `pp logs` show more.\n\n"
                 f"Last lines of today's log:\n\n{tail}\n")
         if send_alert(settings, f"{job.title} needs a look", body):
             self.change_status(lambda st: st.setdefault("alerts", {}).__setitem__(key, self.now()))
 
     def _report_gap(self, since: float, until: float) -> None:
         hours = (until - since) / 3600
-        self.log(f"it was not running from {fmt_ts(since)} to {fmt_ts(until)} ({hours:.1f} h) - Android probably "
-                 "closed Termux; missed jobs run now")
+        self.log(f"it was not running from {fmt_ts(since)} to {fmt_ts(until)} ({hours:.1f} h) - "
+                 + ("the laptop was off or asleep" if on_laptop() else "Android probably closed Termux")
+                 + "; missed jobs run now")
         if self.now() - (self.status().get("alerts", {}).get("gap") or 0) < 6 * 3600:
             return                                    # at most one such e-mail every 6 hours
-        body = (f"Plant Parlour was not running on the tablet from {fmt_ts(since)} to {fmt_ts(until)} "
+        body = (f"Plant Parlour was not running on the {device()} from {fmt_ts(since)} to {fmt_ts(until)} "
                 f"(about {hours:.0f} hours). It has started again by itself and is catching up now.\n\n"
-                "This happens when Android closes Termux. To stop it:\n"
-                "  Settings > Apps > Manage apps > Termux: Autostart ON, Battery saver: No restrictions\n"
-                "  (the same for Termux:API and Termux:Boot), and lock Termux in the recent-apps screen.\n"
-                "Keep the tablet plugged in, and don't tap Exit in the Termux notification.\n")
+                + ("This happens when the laptop slept, was shut down or without power, or Windows restarted for an "
+                   "update and nobody signed in again. Keep the laptop plugged in, sign in to Windows after every "
+                   "restart (the robots start by themselves then), and type  robots doctor  in the Ubuntu window: it "
+                   "checks that the laptop never sleeps.\n" if on_laptop() else
+                   "This happens when Android closes Termux. To stop it:\n"
+                   "  Settings > Apps > Manage apps > Termux: Autostart ON, Battery saver: No restrictions\n"
+                   "  (the same for Termux:API and Termux:Boot), and lock Termux in the recent-apps screen.\n"
+                   "Keep the tablet plugged in, and don't tap Exit in the Termux notification.\n"))
         if send_alert(effective_settings(self.p), "it had stopped for a while", body):
             self.change_status(lambda st: st.setdefault("alerts", {}).__setitem__("gap", self.now()))
 
@@ -528,6 +542,18 @@ class Tablet:
                 self.log(f"  backup of {db.name} FAILED: {exc}")
                 code = 2
         prune_dirs(self.p["backups"], keep=7)
+        extra = os.environ.get("ROBOT_BACKUP_DIR", "").strip()
+        if extra and code == 0:
+            # On the laptop: a second copy on Windows' own disk, so it survives anything that happens to Ubuntu.
+            try:
+                (Path(extra) / day).mkdir(parents=True, exist_ok=True)
+                for db in (self.p["db"], self.p["outreach_db"]):
+                    if (dest / db.name).exists():
+                        shutil.copyfile(dest / db.name, Path(extra) / day / db.name)
+                prune_dirs(Path(extra), keep=7)
+                self.log(f"  backup: copied to {extra}")
+            except OSError as exc:
+                self.log(f"  backup copy to {extra} failed: {exc}")
         prune_files(self.p["logs"], "*.log", keep_days=30, now=self.now())
         return code
 
@@ -752,7 +778,11 @@ def requirements_hash() -> str:
 
 # ------------------------------------------------------------------ update / rollback
 def remote_default_branch() -> str:
-    """The branch GitHub shows first (the repository's default) - the tablet follows it."""
+    """The branch GitHub shows first (the repository's default) - the tablet follows it. PP_UPDATE_BRANCH names
+    another one (the laptop follows its own branch until it is merged)."""
+    own = os.environ.get("PP_UPDATE_BRANCH", "").strip()
+    if own:
+        return own
     try:
         out = git("ls-remote", "--symref", "origin", "HEAD", timeout=60)
     except Exception:  # noqa: BLE001
