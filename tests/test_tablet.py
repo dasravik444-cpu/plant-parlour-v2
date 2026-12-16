@@ -94,6 +94,8 @@ def test_settings_round_trip_private_and_env(tmp_path):
     assert tablet.job_env(p, {"OUTREACH_LIVE": "false"}, base_env={})["OUTREACH_LIVE"] == ""
     assert tablet.job_env(p, {}, base_env={"PP_FIX_DNS": "1"})["PP_FIX_DNS"] == "1"    # jobs keep the DNS fallback
     assert "PP_FIX_DNS" not in tablet.job_env(p, {}, base_env={})
+    laptop = {"ROBOT_HOST": "laptop", "LOCAL_AI_URL": "http://127.0.0.1:11434", "ROBOT_BACKUP_DIR": "/mnt/c/RobotBackups/pp"}
+    assert {k: tablet.job_env(p, {}, base_env=laptop)[k] for k in laptop} == laptop     # the laptop's AI and backups
 
 
 def test_sheet_id_and_app_password_checks():

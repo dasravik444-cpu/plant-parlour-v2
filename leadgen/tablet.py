@@ -194,7 +194,11 @@ def job_env(p: dict[str, Path], settings: dict[str, str], base_env: dict | None 
                                                   # the tablet's DNS-over-HTTPS fallback (leadgen/netfix.py): without it
                                                   # every job's name lookups fail on a flaky network, though the
                                                   # scheduler itself (which sends the alerts) still gets through
-                                                  "PP_FIX_DNS")}
+                                                  "PP_FIX_DNS",
+                                                  # the laptop (laptop/install.sh in the worldreach repository): its
+                                                  # wording, its second backup folder and its own AI (localai.py)
+                                                  "ROBOT_HOST", "ROBOT_BACKUP_DIR", "LOCAL_AI", "LOCAL_AI_URL",
+                                                  "LOCAL_AI_MODEL", "LOCAL_AI_TIMEOUT")}
     env.update({"PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1", "PP_DB": str(p["db"]), "PP_OUTREACH_DB": str(p["outreach_db"]),
                 "PP_HOME": str(p["home"])})
     for k in PASSED_TO_JOBS:
