@@ -54,11 +54,12 @@ EXTRA_PACKAGES = ["duckdb>=1.1", "curl_cffi>=0.7", "pytest>=8"]
 # settings.env keys, in the order the file is written
 SETTING_KEYS = ["PP_SHEET_ID", "GOOGLE_SERVICE_ACCOUNT_FILE", "OUTREACH_GMAIL_ADDRESS", "OUTREACH_GMAIL_APP_PASSWORD",
                 "OUTREACH_SENDER_PHONE", "OUTREACH_NOTIFY_EMAIL", "LEADGEN_ENABLED", "OUTREACH_ENABLED", "OUTREACH_LIVE",
-                "AUTO_UPDATE", "GOOGLE_PLACES_API_KEY", "FOURSQUARE_API_KEY", "BRAVE_API_KEY", "HEALTHCHECK_URL"]
+                "AUTO_UPDATE", "GOOGLE_PLACES_API_KEY", "FOURSQUARE_API_KEY", "BRAVE_API_KEY", "HEALTHCHECK_URL",
+                "SENDING_PLAN"]
 SECRET_KEYS = ("OUTREACH_GMAIL_APP_PASSWORD", "GOOGLE_PLACES_API_KEY", "FOURSQUARE_API_KEY", "BRAVE_API_KEY")
 SWITCH_DEFAULTS = {"LEADGEN_ENABLED": "true", "OUTREACH_ENABLED": "true", "OUTREACH_LIVE": "true", "AUTO_UPDATE": "true"}
 PASSED_TO_JOBS = ("PP_SHEET_ID", "OUTREACH_GMAIL_ADDRESS", "OUTREACH_GMAIL_APP_PASSWORD", "OUTREACH_SENDER_PHONE",
-                  "OUTREACH_NOTIFY_EMAIL", "GOOGLE_PLACES_API_KEY", "FOURSQUARE_API_KEY", "BRAVE_API_KEY")
+                  "OUTREACH_NOTIFY_EMAIL", "GOOGLE_PLACES_API_KEY", "FOURSQUARE_API_KEY", "BRAVE_API_KEY", "SENDING_PLAN")
 
 
 # ------------------------------------------------------------------ places
@@ -256,12 +257,13 @@ class Job:
 OUTREACH_TIMES = [f"{h:02d}:11" for h in range(10, 19)]
 JOBS: dict[str, Job] = {j.name: j for j in [
     Job("update", "Update", ["05:15"], switch="AUTO_UPDATE", timeout_min=30, lanes=LANES),
+    # On the laptop (always on, more power; 17 Dec 2026) the morning search runs an hour longer.
     Job("daily", "Lead generation", ["06:00"],
-        [["run", "--budget-minutes", "120"],
-         ["email-hunt", "--limit", "1000", "--budget-minutes", "40"],
+        [["run", "--budget-minutes", "180" if on_laptop() else "120"],
+         ["email-hunt", "--limit", "1500" if on_laptop() else "1000", "--budget-minutes", "60" if on_laptop() else "40"],
          ["call-list"],
          ["usp-refresh", "--limit", "600", "--budget-minutes", "20"]],
-        switch="LEADGEN_ENABLED", timeout_min=200, covers=("followup",)),
+        switch="LEADGEN_ENABLED", timeout_min=290 if on_laptop() else 200, covers=("followup",)),
     Job("followup", "Lead follow-up", ["11:30", "16:30", "21:30"],
         [["run", "--budget-minutes", "45"],
          ["email-hunt", "--limit", "600", "--budget-minutes", "20"],
@@ -1197,6 +1199,23 @@ def attach_from_downloads(p: dict[str, Path]) -> int:
     return 1 if missing else 0
 
 
+def set_plan(p: dict[str, Path], which: str) -> int:
+    """pp plan safe | normal (17 Dec 2026): SENDING_PLAN in settings.env. safe = what cold-e-mail tools advise for a
+    free Gmail account: 10 a day, +5 after each good day, at most 40 (leadgen/outreach/engine.py SAFE_PLAN)."""
+    s = read_settings(p["settings"])
+    if not which:
+        print(f"Sending plan: {s.get('SENDING_PLAN') or 'normal'}  (pp plan safe | pp plan normal)")
+        return 0
+    if which == "normal":
+        s.pop("SENDING_PLAN", None)
+    else:
+        s["SENDING_PLAN"] = which
+    write_settings(p["settings"], s)
+    print("Saved. " + ("Safe plan: 10 e-mails a day, 5 more after each good day, at most 40." if which == "safe" else
+                       "Normal plan: the warm-up in config/plant-parlour.toml (40 rising to 350 a day)."))
+    return 0
+
+
 def set_healthcheck(p: dict[str, Path], url: str) -> int:
     url = url.strip()
     s = read_settings(p["settings"])
@@ -1295,6 +1314,32 @@ def check_gmail(settings: dict[str, str]) -> tuple[bool, str]:
 
 
 # ------------------------------------------------------------------ status text
+def kind_lines(db: Path, now_ts: float, days: int = 30) -> list[str]:
+    """Replies per kind of business over the last `days` days (17 Dec 2026): which kinds answer, so the e-mails can go
+    to them first. Read-only; empty until conversations carry their kind."""
+    import sqlite3
+
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        cols = {r[1] for r in con.execute("PRAGMA table_info(threads)")}
+        if "kind" not in cols:
+            con.close()
+            return []
+        rows = con.execute(
+            "SELECT COALESCE(t.kind,''), COUNT(DISTINCT t.email), COUNT(DISTINCT CASE WHEN r.kind IN "
+            "('positive','other','negative') THEN t.email END) FROM threads t LEFT JOIN replies r ON r.email=t.email "
+            "WHERE t.step>=1 AND t.first_sent>=? AND COALESCE(t.kind,'')<>'' GROUP BY t.kind ORDER BY 3 DESC, 2 DESC",
+            (now_ts - days * 86400,)).fetchall()
+        con.close()
+    except sqlite3.Error:
+        return []
+    if not rows:
+        return []
+    return [f"  Replies by kind of business, last {days} days:"] + \
+        [f"    {k}: {r} of {w}" + (f" ({100 * r / w:.0f}%)" if w else "") for k, w, r in rows[:10]]
+
+
+
 def email_status_lines(p: dict[str, Path], now_ts: float, settings: dict[str, str]) -> list[str]:
     """Outreach e-mails of the last sending days, read from the outreach memory (read-only)."""
     import sqlite3
@@ -1351,6 +1396,9 @@ def email_status_lines(p: dict[str, Path], now_ts: float, settings: dict[str, st
     if s7:
         lines.append(f"  Last 7 days: bounces {100 * b7 / s7:.1f}% | replies: {replies.get('positive', 0)} interested, "
                      f"{replies.get('negative', 0)} not interested, {replies.get('other', 0)} other (Replies tab)")
+    lines += kind_lines(p["outreach_db"], now_ts)
+    if settings.get("SENDING_PLAN", "").strip().lower() == "safe":
+        lines.append("  Sending plan: safe (10 a day rising to 40; pp plan normal goes back)")
     paused = float(json.loads(meta.get("paused_until") or "0") or 0)
     if paused > now_ts:
         reason = json.loads(meta.get("pause_reason") or '""')
@@ -1731,6 +1779,8 @@ def build_parser() -> argparse.ArgumentParser:
     hc.add_argument("url", nargs="?", default="", help="https://hc-ping.com/... ('off' to remove)")
     c = sub.add_parser("calls", help="make today's call list in the Google Sheet now")
     c.add_argument("--day", default="", help="another day (YYYY-MM-DD)")
+    pl = sub.add_parser("plan", help="how many e-mails a day: normal (the warm-up to 350) or safe (10 rising to 40)")
+    pl.add_argument("which", nargs="?", default="", choices=["", "normal", "safe"])
     w = sub.add_parser("switch", help="turn a part on or off")
     w.add_argument("key", choices=sorted(SWITCH_DEFAULTS))
     w.add_argument("state", choices=["on", "off"])
@@ -1780,6 +1830,8 @@ def _main(argv=None) -> int:
         return set_healthcheck(p, args.url)          # tests use temporary folders: fine while jobs run
     if args.cmd == "setup":
         return wizard(p)
+    if args.cmd == "plan":
+        return set_plan(p, args.which)
     if args.cmd == "switch":
         _set_switch(p, args.key, args.state == "on")
         names = {"LEADGEN_ENABLED": "Lead generation", "OUTREACH_ENABLED": "Outreach",

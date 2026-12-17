@@ -46,6 +46,12 @@ itself (website or listing) are used; guessed info@/contact@ addresses stay off,
 account. `scripts/simulate_outreach.py` runs weeks of this against a pretend Gmail (normal data, bad data,
 a stricter Gmail limit, a spam block) to check it.
 
+**The careful plan (17 Dec 2026).** `pp plan safe` keeps the account to what cold-e-mail tools advise for a free
+Gmail account: 10 e-mails a day, 5 more after each good day, at most 40 (`pp plan normal` goes back to the climb to
+350; `pp plan` shows which one is on). `pp status` also lists the replies per kind of business over the last 30 days,
+so the e-mails can go first to the kinds that answer. Showrooms (car, furniture, jewellery, home decor) are a kind of
+client since the same day.
+
 **WhatsApp.** There is no free, allowed way to send WhatsApp messages automatically:
 
 | Option | API key? | Cost (India, Oct 2026) | Automatic sending? |

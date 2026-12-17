@@ -77,12 +77,19 @@ def address_rank(addr: str) -> int:
     return 0
 
 
+
+SAFE_PLAN = {"start_per_day": 10, "step": 5, "step_every_days": 1, "max_per_day": 40, "max_per_run": 10}
+
 class Outreach:
     def __init__(self, cfg, store, *, client=None, sender=None, inbox=None, live: bool | None = None,
                  max_emails: int | None = None, now_fn=time.time, sleep_fn=time.sleep, rng=None, use_sheet: bool = True,
                  mx_check=None):
         self.cfg, self.store = cfg, store
         self.o = cfg["outreach"]
+        # SENDING_PLAN=safe (pp plan safe, 17 Dec 2026): the careful daily limits cold-e-mail tools advise for a free
+        # Gmail account instead of the climb to 350.
+        if os.environ.get("SENDING_PLAN", "").strip().lower() == "safe":
+            self.o = {**self.o, "email": {**self.o["email"], **SAFE_PLAN}}
         # The repository is public: the owner's number and alert address can come from GitHub secrets instead.
         env_sender = {k: os.environ.get(v, "").strip() for k, v in (("phone", "OUTREACH_SENDER_PHONE"),
                                                                     ("notify_email", "OUTREACH_NOTIFY_EMAIL"))}
@@ -778,10 +785,10 @@ class Outreach:
                     self.store.set("attachments_since", now)
                 next_due = now + fu[0] * 86400 if fu else None
                 self.store.conn.execute(
-                    "INSERT INTO threads(email,lead_key,lead_id,business,domain,stage,step,subject,msgids,first_sent,last_sent,next_due,updated_at) "
-                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO threads(email,lead_key,lead_id,business,domain,stage,step,subject,msgids,first_sent,last_sent,next_due,updated_at,kind) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (addr, lead.key, lead.lead_id, lead.business, email_domain(addr), "active" if fu else "completed", 1,
-                     msg["Subject"], jdump([msgid]), now, now, next_due, now))
+                     msg["Subject"], jdump([msgid]), now, now, next_due, now, lead.category_label or lead.category_key))
                 self.stats["new"] += 1
                 self._set_status(lead, STATUS_EMAILED)
             else:

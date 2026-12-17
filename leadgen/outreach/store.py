@@ -64,6 +64,9 @@ class OutreachStore:
         self.conn.execute("PRAGMA synchronous=FULL")
         self.conn.executescript(SCHEMA)
         cols = {r[1] for r in self.conn.execute("PRAGMA table_info(threads)")}
+        if "kind" not in cols:           # 17 Dec 2026: the kind of business (replies per kind in pp status)
+            self.conn.execute("ALTER TABLE threads ADD COLUMN kind TEXT")
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(threads)")}
         if "recontacted_at" not in cols:    # added 6 Dec 2026: the one later e-mail to leads that never answered
             self.conn.execute("ALTER TABLE threads ADD COLUMN recontacted_at REAL")
         self._depth = 0

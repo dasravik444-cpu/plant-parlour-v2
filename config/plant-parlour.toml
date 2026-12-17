@@ -62,6 +62,8 @@ exclude_closed = true
 allow_unmatched_categories = false
 # National/international chains buy centrally - poor leads for local plant supply.
 exclude_chains = [
+  "tanishq", "malabar gold", "kalyan jewellers", "senco gold", "pc chandra", "joyalukkas", "ikea", "home centre",
+  "pepperfry", "urban ladder", "godrej interio", "durian",
   "domino", "pizza hut", "kfc", "mcdonald", "burger king", "subway", "starbucks", "cafe coffee day", "ccd",
   "barista", "costa coffee", "chaayos", "wow! momo", "wow momo", "taco bell", "baskin robbins", "keventers",
   "mad over donuts", "dunkin", "haldiram", "behrouz", "faasos", "oven story", "la pino", "naturals ice cream",
@@ -322,3 +324,16 @@ overture = ["school", "college_university", "university", "primary_school", "hig
             "private_school", "public_school", "elementary_school", "middle_school", "business_school", "engineering_school",
             "medical_school", "nursing_school", "test_preparation", "computer_coaching", "vocational_and_technical_school",
             "language_school", "educational_research_institute"]
+
+# ---- Added 17 Dec 2026 (the owner: bring every outreach robot to the same level, more kinds of client):
+# showrooms keep plants in their windows and lounges, and renew them.
+[[categories]]
+key = "showroom"
+label = "Showroom (car, furniture, jewellery, home decor)"
+enabled = true
+queries = ["car showroom", "furniture showroom", "jewellery showroom"]
+min_density = 3
+match = ["showroom", "motors", "automobiles", "furniture", "jewellers", "jewellery", "home decor", "interiors"]
+osm = ['["shop"="car"]', '["shop"="furniture"]', '["shop"="jewelry"]', '["shop"="interior_decoration"]']
+overture = ["car_dealer", "furniture_store", "jewelry_store", "home_decor", "*car_dealer*", "*furniture_store*",
+            "*jewelry_store*", "*home_decor*", "*showroom*"]
