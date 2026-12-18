@@ -45,8 +45,9 @@ def test_outreach_only_monday_to_saturday_every_hour():
     assert sunday.weekday() == 6
     assert job.slots(sunday) == []
     sat = ist(2026, 10, 10, 10, 11)
-    assert [s.strftime("%H:%M") for s in job.slots(sat)] == [f"{h}:11" for h in range(10, 19)]
-    assert next_slot(job, ist(2026, 10, 10, 18, 30)) == ist(2026, 10, 12, 10, 11)     # Monday
+    # e-mails 9 AM - 5 PM (the owner, 18 Dec 2026): runs at 09:11 ... 16:11
+    assert [s.strftime("%H:%M") for s in job.slots(sat)] == [f"{h:02d}:11" for h in range(9, 17)]
+    assert next_slot(job, ist(2026, 10, 10, 16, 30)) == ist(2026, 10, 12, 9, 11)      # Monday
 
 
 def test_pick_due_order_switches_and_daily_covers_followup():
@@ -431,7 +432,7 @@ def test_test_email_shows_first_and_sends_only_in_hours_after_yes(tmp_path, monk
             return None
 
         def _window(self, local):
-            return (self.in_hours, "" if self.in_hours else "outside sending hours (10:00-18:30)", None)
+            return (self.in_hours, "" if self.in_hours else "outside sending hours (09:00-17:00)", None)
 
     answers = iter(["y"])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))

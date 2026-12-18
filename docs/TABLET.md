@@ -90,7 +90,7 @@ Keep the tablet **plugged in and on Wi-Fi**. The screen can be off.
 
 ## Step 7 - The 2 test e-mails
 
-Between 10:00 and 18:30, Monday to Saturday, in Termux:
+Between 09:00 and 17:00, Monday to Saturday, in Termux:
 
 ```
 pp test-email
@@ -110,7 +110,7 @@ Reply alerts arrive by e-mail. If a job has a problem twice in a row, an update 
 |---|---|
 | 05:15 | checks for a new version (tests it; keeps it only if everything passes) |
 | 06:00 | the day's new leads, then the e-mail hunt and USP lines for them |
-| 10:11 - 18:11, hourly, Mon-Sat | outreach: e-mails (until 19:00; 40 a day at first, rising to 350), WhatsApp queue, replies |
+| 09:11 - 16:11, hourly, Mon-Sat | outreach: e-mails (09:00 - 17:00; 40 a day at first, rising to 350), WhatsApp queue, replies |
 | 11:30, 16:30, 21:30 | follow-ups: unfinished website reading, e-mail hunt, USP lines |
 | 23:30 | backup of the campaign memory (last 7 days kept on the tablet) |
 

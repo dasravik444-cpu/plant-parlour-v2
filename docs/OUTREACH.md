@@ -15,7 +15,7 @@ The outreach system reads the **Leads** tab of your Google Sheet and contacts th
   lead's next mobile number (if it has one) is tried the next day. Leads who answer "yes" by e-mail are put
   at the top of the queue: they asked for it.
 
-It runs on the tablet every hour from 10:11 to 18:11 IST, Monday to Saturday, sending until 19:00 (see
+It runs on the tablet every hour from 09:11 to 16:11 IST, Monday to Saturday, sending from 09:00 until 17:00 (see
 [TABLET.md](TABLET.md)).
 `pp off outreach` pauses it, `pp on outreach` resumes it.
 
