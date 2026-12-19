@@ -45,9 +45,9 @@ def test_outreach_only_monday_to_saturday_every_hour():
     assert sunday.weekday() == 6
     assert job.slots(sunday) == []
     sat = ist(2026, 10, 10, 10, 11)
-    # e-mails 9 AM - 5 PM (the owner, 18 Dec 2026): runs at 09:11 ... 16:11
-    assert [s.strftime("%H:%M") for s in job.slots(sat)] == [f"{h:02d}:11" for h in range(9, 17)]
-    assert next_slot(job, ist(2026, 10, 10, 16, 30)) == ist(2026, 10, 12, 9, 11)      # Monday
+    # e-mails 7 AM - 8 PM, mostly 9 AM - 5 PM (the owner, 18-19 Dec 2026): runs at 07:11 ... 19:11
+    assert [s.strftime("%H:%M") for s in job.slots(sat)] == [f"{h:02d}:11" for h in range(7, 20)]
+    assert next_slot(job, ist(2026, 10, 10, 19, 30)) == ist(2026, 10, 12, 7, 11)      # Monday
 
 
 def test_pick_due_order_switches_and_daily_covers_followup():

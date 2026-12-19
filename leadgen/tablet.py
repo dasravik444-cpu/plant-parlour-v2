@@ -20,7 +20,7 @@ Times are India time (the campaign's time zone). The jobs are the GitHub workflo
   05:15         update (when switched on)
   06:00         lead generation: the day's new leads, then the e-mail hunt and USP lines for them
   11:30 16:30 21:30   follow-ups: unfinished enrichment, e-mail hunt, USP lines
-  09:11 ... 16:11     outreach, every hour, Monday to Saturday (e-mails 9 AM - 5 PM + WhatsApp queue + replies)
+  07:11 ... 19:11     outreach, every hour, Monday to Saturday (e-mails, mostly 9-5, + WhatsApp queue + replies)
   23:30         backup of the campaign memory (7 days kept) and old logs removed
 A slot missed while the tablet was off runs as soon as it is back (once).
 """
@@ -254,7 +254,7 @@ class Job:
         return sorted(out)
 
 
-OUTREACH_TIMES = [f"{h:02d}:11" for h in range(9, 17)]       # 09:11 ... 16:11: e-mails 9 AM - 5 PM (owner, 18 Dec 2026)
+OUTREACH_TIMES = [f"{h:02d}:11" for h in range(7, 20)]       # 07:11 ... 19:11: mostly 9 AM - 5 PM (owner, 18-19 Dec 2026)
 JOBS: dict[str, Job] = {j.name: j for j in [
     Job("update", "Update", ["05:15"], switch="AUTO_UPDATE", timeout_min=30, lanes=LANES),
     # On the laptop (always on, more power; 17 Dec 2026) the morning search runs an hour longer.
@@ -1739,8 +1739,8 @@ def _test_email(cfg, store, count: int, Outreach) -> int:
     if not in_window:
         e = (getattr(dry, "o", None) or {}).get("email") or {}
         print(f"These are the e-mails that would go out. Not sending now: {why}.\n"
-              f"Run  pp test-email  again between {e.get('window_start', '09:00')} and "
-              f"{e.get('window_end', '17:00')}, Monday to Saturday.")
+              f"Run  pp test-email  again between {e.get('edge_start') or e.get('window_start', '09:00')} and "
+              f"{e.get('edge_end') or e.get('window_end', '17:00')}, Monday to Saturday.")
         return 0
     if not _yes(f"Send these {len(dry.preview)} e-mails now?", default=False):
         print("Nothing sent.")
