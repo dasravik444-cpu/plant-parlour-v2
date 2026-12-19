@@ -58,7 +58,7 @@ sess = FakeSheetsSession()
 sess.tabs["Leads"] = {"id": 9, "rows": [list(LEAD_COLUMNS)] + rows}
 client = SheetsClient("sheet", session=sess)
 
-clock = Clock(datetime.fromisoformat(args.start + "T09:11:00+05:30").timestamp())
+clock = Clock(datetime.fromisoformat(args.start + "T07:11:00+05:30").timestamp())
 imap = ImapWorld()
 sent_log = []          # (ts, to, subject, msgid, in_reply_to)
 owner_mail = []
@@ -101,7 +101,7 @@ store = OutreachStore(os.path.join(tempfile.mkdtemp(), "outreach.sqlite"))
 
 day0 = datetime.fromisoformat(args.start).date()
 report = []
-slots = [f"{h:02d}:11" for h in range(9, 17)]       # the tablet's outreach runs (leadgen/tablet.py OUTREACH_TIMES)
+slots = [f"{h:02d}:11" for h in range(7, 20)]       # the tablet's outreach runs (leadgen/tablet.py OUTREACH_TIMES)
 violations = []
 for d in range(args.days):
     day = day0 + timedelta(days=d)
@@ -139,7 +139,7 @@ for d in range(args.days):
     rep = store.scalar("SELECT COUNT(*) FROM replies WHERE date(received_at,'unixepoch','+5 hours','+30 minutes')=?", (ds,), 0)
     times = [datetime.fromtimestamp(x[0], IST) for x in today_sends]
     for t in times:
-        if not (E["window_start"] <= t.strftime("%H:%M") < E["window_end"]):
+        if not ((E.get("edge_start") or E["window_start"]) <= t.strftime("%H:%M") < (E.get("edge_end") or E["window_end"])):
             violations.append(f"sent outside window at {t}")
     report.append((ds, day.strftime("%a"), lvl.get("cap") if lvl.get("day") == ds else "-", len(today_sends), firsts, fus, b, rep,
                    times[0].strftime("%H:%M") if times else "-", times[-1].strftime("%H:%M") if times else "-",

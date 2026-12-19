@@ -133,10 +133,15 @@ max_per_run = 60              # e-mails per hourly run (each run sends about 1/9
 min_gap_seconds = 30          # random pause between two e-mails
 max_gap_seconds = 80
 run_budget_minutes = 50       # each hourly run stops sending after this long (PDFs take a little longer to send)
-# Sending hours (the owner, 18 Dec 2026): every e-mail, follow-ups too, 9 AM - 5 PM India time, Monday to Saturday (was
-# 10:00-19:00). An e-mail due outside them waits for the next run inside them; the daily limit is spread over the 8 runs.
+# Sending hours (the owner, 18-19 Dec 2026), India time, Monday to Saturday: about 72% of the day's e-mails (core_share)
+# 9 AM - 5 PM; follow-ups and what is left over also 7-9 AM and 5-8 PM (edge_start, edge_end), never at night. The
+# daily limit is unchanged and spread over the runs 07:11 ... 19:11, an hour in 9-5 counting more. core_share = 1.0
+# sends only 9-5 again.
 window_start = "09:00"
 window_end = "17:00"
+edge_start = "07:00"
+edge_end = "20:00"
+core_share = 0.72
 days = ["mon", "tue", "wed", "thu", "fri", "sat"]
 skip_dates = []               # e.g. ["2026-11-08"] for Diwali: no e-mails on those days
 follow_up_days = [4]          # one follow-up 4 days after the first e-mail (any reply stops it). Follow-ups count

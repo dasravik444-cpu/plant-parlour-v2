@@ -55,7 +55,9 @@ DEFAULTS: dict = {
         "sender": {"name": "", "business": "", "phone": "", "city": "", "notify_email": ""},
         "email": {"enabled": True, "start_per_day": 15, "step": 5, "step_every_days": 3, "max_per_day": 40,
                   "max_per_run": 8, "min_gap_seconds": 75, "max_gap_seconds": 210,
-                  "window_start": "10:00", "window_end": "18:30", "days": ["mon", "tue", "wed", "thu", "fri", "sat"],
+                  "window_start": "10:00", "window_end": "18:30",
+                  # around the window: follow-ups and what is left over; "" = none (owner, 19 Dec 2026)
+                  "edge_start": "", "edge_end": "", "core_share": 1.0, "days": ["mon", "tue", "wed", "thu", "fri", "sat"],
                   "skip_dates": [], "follow_up_days": [3, 7], "include_unverified": False, "one_per_domain": True,
                   # bounces: no rise of the daily limit from hold_bounce_rate (7 days); pause 2 days from
                   # pause_bounce_rate (7 days, at least pause_min_sends e-mails); pause for the day when the last 24
@@ -216,6 +218,17 @@ def _outreach_errors(o: dict) -> list[str]:
             times.append(int(m.group(1)) * 60 + int(m.group(2)))
     if len(times) == 2 and times[0] >= times[1]:
         errors.append("outreach.email.window_start must be before window_end")
+    if len(times) == 2 and (e.get("edge_start") or e.get("edge_end")):
+        edges = [re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", str(e.get(k) or e[w]))
+                 for k, w in (("edge_start", "window_start"), ("edge_end", "window_end"))]
+        if not all(edges) or not (int(edges[0].group(1)) * 60 + int(edges[0].group(2)) <= times[0]
+                                  and times[1] <= int(edges[1].group(1)) * 60 + int(edges[1].group(2))):
+            errors.append("outreach.email.edge_start/edge_end must be HH:MM around window_start/window_end")
+    try:
+        if not 0.5 <= float(e.get("core_share", 1.0)) <= 1.0:
+            errors.append("outreach.email.core_share must be between 0.5 and 1.0")
+    except (TypeError, ValueError):
+        errors.append("outreach.email.core_share must be a number")
     if not set(e.get("days") or []) <= {"mon", "tue", "wed", "thu", "fri", "sat", "sun"} or not e.get("days"):
         errors.append("outreach.email.days must list days like [\"mon\", \"tue\"]")
     f = e.get("follow_up_days")
